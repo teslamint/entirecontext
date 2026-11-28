@@ -130,6 +130,30 @@ def test_enrichment_worker_launched_by_default(ec_repo, ec_db):
     assert kwargs["pid_name"] == "worker-assess"
 
 
+def test_session_end_enrich_switch_preserves_backfill(ec_repo, ec_db):
+    from entirecontext.core.checkpoint import create_checkpoint
+    from entirecontext.hooks.session_lifecycle import _maybe_backfill_assessments
+
+    session_id = _create_test_session(ec_db, str(ec_repo))
+    cp = create_checkpoint(ec_db, session_id, _get_head(ec_repo))
+    with (
+        patch(
+            "entirecontext.core.config.load_config",
+            return_value={
+                "futures": {
+                    "assess_enrich": True,
+                    "assess_enrich_on_session_end": False,
+                }
+            },
+        ),
+        patch("entirecontext.core.async_worker.launch_worker_exclusive") as launch,
+    ):
+        _maybe_backfill_assessments(str(ec_repo), session_id)
+    launch.assert_not_called()
+    row = ec_db.execute("SELECT model_name FROM assessments WHERE checkpoint_id = ?", (cp["id"],)).fetchone()
+    assert row["model_name"] == "rule-based"
+
+
 def test_session_start_catches_up(ec_repo, ec_db):
     """SessionStart backfills unassessed checkpoints from prior sessions."""
     import datetime

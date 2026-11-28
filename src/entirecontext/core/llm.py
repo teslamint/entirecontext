@@ -72,6 +72,7 @@ class CLIBackend(LLMBackend):
     def __init__(self, command: str = "codex", model: str | None = None):
         super().__init__(model)
         self.command = command
+        self.cwd: str | None = None
 
     def complete(self, system: str, user: str) -> str:
         prompt = f"{system}\n\n---\n\n{user}"
@@ -83,7 +84,8 @@ class CLIBackend(LLMBackend):
             cmd = cmd_fn(prompt, self.model)
 
         stdin_input = prompt if self.command == "codex" else None
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, input=stdin_input)
+        cwd_options = {"cwd": self.cwd} if self.cwd is not None else {}
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, input=stdin_input, **cwd_options)
         if result.returncode != 0:
             raise RuntimeError(f"{self.command} failed (exit {result.returncode}): {result.stderr}")
 

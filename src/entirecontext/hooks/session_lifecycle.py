@@ -620,7 +620,9 @@ def _maybe_backfill_assessments(repo_path: str, session_id: str, *, workspace_ro
         finally:
             conn.close()
 
-        if config.get("futures", {}).get("assess_enrich", True):
+        if config.get("futures", {}).get("assess_enrich", True) and config.get("futures", {}).get(
+            "assess_enrich_on_session_end", True
+        ):
             import sys
 
             from ..core.async_worker import launch_worker_exclusive

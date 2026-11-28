@@ -267,62 +267,103 @@ def futures_lessons(
 
 
 @futures_app.command("enrich-backlog")
-def futures_enrich_backlog():
+def futures_enrich_backlog(
+    repo: Optional[list[str]] = typer.Option(None, "--repo", help="Repository path (repeat for multiple repositories)"),
+):
     """Enrich rule-based assessments with LLM analysis. Fallback: git-evidence feedback."""
-    from ..core.auto_assess import enrich_assessment, get_enrichment_candidates, is_enrichable
-    from ..core.enrichment_claims import claim_candidates, record_failure, record_success
     from ..core.config import load_config
     from ..core.project import get_repo_roots
+
+    paths = repo if isinstance(repo, list) and repo else [None]
+    roots_list = []
+    seen = set()
+    for path in paths:
+        roots = get_repo_roots(path)
+        if not roots:
+            console.print(f"[red]Not in a git repository: {path or '.'}[/red]")
+            raise typer.Exit(1)
+        if roots.project_root not in seen:
+            roots_list.append(roots)
+            seen.add(roots.project_root)
+    for roots in roots_list:
+        _enrich_repo_backlog(roots, load_config(roots.project_root), respect_opt_out=paths != [None])
+
+
+def _enrich_repo_backlog(roots, config, *, respect_opt_out):
+    from ..core.auto_assess import enrich_assessment_batch, get_enrichment_candidates, is_enrichable
+    from ..core.enrichment_claims import claim_candidates, record_failure, record_success
     from ..db import get_db
 
-    roots = get_repo_roots()
-    if not roots:
-        console.print("[red]Not in a git repository.[/red]")
-        raise typer.Exit(1)
     repo_path = roots.project_root
+    if respect_opt_out and not config.get("futures", {}).get("assess_enrich", True):
+        from ..core.auto_assess import apply_git_evidence_feedback, backfill_unassessed_checkpoints
 
-    config = load_config(repo_path)
+        conn = get_db(repo_path)
+        try:
+            window_days = config.get("futures", {}).get("assess_backfill_window_days", 7)
+            backfilled = backfill_unassessed_checkpoints(conn, roots.workspace_root, window_days=window_days)
+            fallback = apply_git_evidence_feedback(conn, roots.workspace_root, window_days=window_days)
+        finally:
+            conn.close()
+        console.print(
+            f"[dim]{repo_path}: enrichment disabled. Backfilled: {backfilled}, git-evidence feedback: {fallback}[/dim]"
+        )
+        return
     window_days = config.get("futures", {}).get("assess_backfill_window_days", 7)
-
     conn = get_db(repo_path)
     try:
         candidates = get_enrichment_candidates(conn, window_days=window_days, limit=50)
         if not candidates:
-            console.print("[dim]No assessments to enrich.[/dim]")
+            console.print(f"[dim]{repo_path}: No assessments to enrich.[/dim]")
             return
-
-        # Claim each row just before its backend call. A batch-wide lease could expire on rows still
-        # waiting behind a slow call, and a second run would then send the same row again.
         attempted = 0
         enriched = 0
         failed_ids = []
-        consecutive_failures = 0
-        for candidate in candidates:
-            if attempted >= 10 or consecutive_failures >= 2:
+        batch_calls = 0
+        deferred = 0
+        offset = 0
+        while offset < len(candidates) and attempted < 10 and batch_calls < 2:
+            group = []
+            while offset < len(candidates) and len(group) < 5 and attempted + len(group) < 10:
+                candidate = candidates[offset]
+                offset += 1
+                # A single input has a hard cap. Report it instead of silently truncating evidence.
+                if len(candidate.get("diff_summary") or "") > 3000 or len(candidate.get("impact_summary") or "") > 1000:
+                    deferred += 1
+                    continue
+                group.append(candidate)
+            if not group:
                 break
-            if not claim_candidates(repo_path, [candidate], max_claims=1):
+            claimed = claim_candidates(repo_path, group, max_claims=5)
+            ready = []
+            for candidate in claimed:
+                if is_enrichable(conn, candidate["id"]):
+                    ready.append(candidate)
+                else:
+                    record_success(repo_path, candidate["id"])
+            if not ready:
                 continue
-            if not is_enrichable(conn, candidate["id"]):
-                # Another worker finished this row after our candidate snapshot; drop the claim without a backend call.
-                record_success(repo_path, candidate["id"])
-                continue
-            attempted += 1
-            if enrich_assessment(conn, candidate, repo_path, config):
-                record_success(repo_path, candidate["id"])
-                enriched += 1
-                consecutive_failures = 0
-            else:
-                record_failure(repo_path, candidate["id"])
-                failed_ids.append(candidate["id"])
-                consecutive_failures += 1
+            attempted += len(ready)
+            batch_calls += 1
+            try:
+                updated = enrich_assessment_batch(conn, ready, repo_path, config, workspace_root=roots.workspace_root)
+            except Exception:
+                updated = set()
+            for candidate in ready:
+                aid = candidate["id"]
+                if aid in updated:
+                    record_success(repo_path, aid)
+                    enriched += 1
+                else:
+                    record_failure(repo_path, aid)
+                    failed_ids.append(aid)
 
         if attempted == 0:
-            console.print("[dim]No assessments ready to enrich.[/dim]")
+            console.print(f"[dim]{repo_path}: No assessments ready to enrich. Deferred oversized: {deferred}[/dim]")
             return
 
         fallback = 0
         if failed_ids:
-            from ..core.futures import add_feedback
             from ..core.git_utils import get_commit_messages
 
             for aid in failed_ids:
@@ -334,10 +375,17 @@ def futures_enrich_backlog():
                 if row and row["feedback"] is None:
                     msgs = get_commit_messages(roots.workspace_root, row["git_commit_hash"], "HEAD")
                     if msgs:
-                        add_feedback(conn, aid, "agree", feedback_reason="auto:committed")
-                        fallback += 1
+                        cursor = conn.execute(
+                            "UPDATE assessments SET feedback = 'agree', feedback_reason = 'auto:committed'"
+                            " WHERE id = ? AND feedback IS NULL AND model_name = 'rule-based'",
+                            (aid,),
+                        )
+                        fallback += cursor.rowcount
 
-        console.print(f"[green]Enriched: {enriched}[/green], [yellow]Fallback (git-evidence): {fallback}[/yellow]")
+        console.print(
+            f"[green]{repo_path}: Enriched: {enriched}[/green], "
+            f"[yellow]Fallback (git-evidence): {fallback}[/yellow], Deferred oversized: {deferred}"
+        )
     finally:
         conn.close()
 

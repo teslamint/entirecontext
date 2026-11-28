@@ -318,7 +318,9 @@ The `model_name` column stores the resolved value. This value is empty when the 
 
 - `futures feedback` triggers auto-distill checks.
 - The session end lifecycle can trigger auto-distill checks.
-- Config keys in the `[futures]` section, such as `auto_distill`, `assess_enrich`, `assess_backfill_window_days`, and `lessons_min_per_verdict`, control assessment enrichment and backlog processing.
+- Config keys in the `[futures]` section include `auto_distill`, `assess_enrich`, `assess_enrich_on_session_end`, `assess_backfill_window_days`, and `lessons_min_per_verdict`.
+- `assess_enrich_on_session_end = false` stops the SessionEnd enrichment worker. SessionEnd still creates rule-based assessments and applies git-evidence feedback. Explicit enrichment remains available when `assess_enrich = true`.
+- `ec futures enrich-backlog --repo PATH` accepts repeated repository paths. It processes each canonical project once, in order. Each request contains at most five assessments from one project. Each invocation attempts at most ten rows per project. Inputs over 3,000 diff characters or 1,000 impact characters are deferred and counted in output.
 
 ---
 
@@ -426,6 +428,7 @@ lessons_min_per_verdict = 5
 default_backend = "claude"
 default_model = ""
 assess_enrich = true
+assess_enrich_on_session_end = true
 assess_backfill_window_days = 7
 
 [decisions]

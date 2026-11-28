@@ -1,6 +1,7 @@
 """CLI-level enrichment retry and overlap checks using a fixture repository."""
 
 from concurrent.futures import ThreadPoolExecutor
+import json
 from threading import Barrier, Event, Lock, Thread, current_thread
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -32,6 +33,212 @@ def _invoke(ec_repo):
         return CliRunner().invoke(app, ["futures", "enrich-backlog"])
 
 
+def _valid_response(prompt):
+    return json.dumps(
+        {
+            "results": [
+                {
+                    "slot": item["slot"],
+                    "verdict": "neutral",
+                    "impact_summary": "ok",
+                    "roadmap_alignment": "aligned",
+                    "tidy_suggestion": "keep",
+                }
+                for item in json.loads(prompt)["inputs"]
+            ]
+        }
+    )
+
+
+def test_five_rows_one_request_reordered(ec_repo, ec_db, monkeypatch):
+    ids = _rows(ec_repo, ec_db, 5)
+    calls = []
+
+    class Backend:
+        def complete(self, system, prompt):
+            payload = json.loads(prompt)
+            calls.append(payload)
+            return json.dumps(
+                {
+                    "results": [
+                        {
+                            "slot": item["slot"],
+                            "verdict": "neutral",
+                            "impact_summary": "ok",
+                            "roadmap_alignment": "aligned",
+                            "tidy_suggestion": "keep",
+                        }
+                        for item in reversed(payload["inputs"])
+                    ]
+                }
+            )
+
+    monkeypatch.setattr("entirecontext.core.llm.get_backend", lambda *a, **kw: Backend())
+    result = _invoke(ec_repo)
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+    assert len(calls[0]["inputs"]) == 5
+    assert ec_db.execute("SELECT COUNT(*) FROM assessments WHERE model_name = 'claude-cli'").fetchone()[0] == 5
+    assert set(ids) == {r["id"] for r in ec_db.execute("SELECT id FROM assessments WHERE model_name = 'claude-cli'")}
+
+
+def test_partial_and_duplicate_slots_only_apply_unambiguous_results(ec_repo, ec_db, monkeypatch):
+    _rows(ec_repo, ec_db, 3)
+
+    class Backend:
+        def complete(self, system, prompt):
+            slots = [item["slot"] for item in json.loads(prompt)["inputs"]]
+            good = {"verdict": "neutral", "impact_summary": "ok", "roadmap_alignment": "yes", "tidy_suggestion": "keep"}
+            return json.dumps(
+                {
+                    "results": [
+                        {"slot": slots[0], **good},
+                        {"slot": slots[1], **good},
+                        {"slot": slots[1], **good},
+                        {"slot": "unknown", **good},
+                    ]
+                }
+            )
+
+    monkeypatch.setattr("entirecontext.core.llm.get_backend", lambda *a, **kw: Backend())
+    result = _invoke(ec_repo)
+    assert result.exit_code == 0, result.output
+    assert ec_db.execute("SELECT COUNT(*) FROM assessments WHERE model_name = 'claude-cli'").fetchone()[0] == 1
+    assert ec_db.execute("SELECT COUNT(*) FROM assessments WHERE model_name = 'rule-based'").fetchone()[0] == 2
+
+
+def test_invalid_fields_and_human_feedback_are_preserved(ec_repo, ec_db, monkeypatch):
+    _rows(ec_repo, ec_db, 2)
+    first_id = auto_assess.get_enrichment_candidates(ec_db)[0]["id"]
+
+    class Backend:
+        def complete(self, _, prompt):
+            slots = [item["slot"] for item in json.loads(prompt)["inputs"]]
+            ec_db.execute("UPDATE assessments SET feedback = 'disagree' WHERE id = ?", (first_id,))
+            return json.dumps(
+                {
+                    "results": [
+                        {
+                            "slot": slots[0],
+                            "verdict": "neutral",
+                            "impact_summary": "ok",
+                            "roadmap_alignment": "yes",
+                            "tidy_suggestion": "keep",
+                        },
+                        {
+                            "slot": slots[1],
+                            "verdict": "neutral",
+                            "impact_summary": 7,
+                            "roadmap_alignment": "yes",
+                            "tidy_suggestion": "keep",
+                        },
+                    ]
+                }
+            )
+
+    monkeypatch.setattr("entirecontext.core.llm.get_backend", lambda *a, **kw: Backend())
+    result = _invoke(ec_repo)
+    assert result.exit_code == 0, result.output
+    assert ec_db.execute("SELECT COUNT(*) FROM assessments WHERE model_name = 'claude-cli'").fetchone()[0] == 0
+    assert ec_db.execute("SELECT feedback FROM assessments WHERE id = ?", (first_id,)).fetchone()[0] == "disagree"
+
+
+def test_repeatable_repo_is_serial_and_deduplicates_worktree(ec_worktree, ec_db, tmp_path, monkeypatch):
+    from entirecontext.core.project import init_project
+    from entirecontext.db import get_db
+
+    main, linked = ec_worktree
+    _rows(main, ec_db, 1)
+    other = tmp_path / "other"
+    other.mkdir()
+    import subprocess
+
+    subprocess.run(["git", "init", str(other)], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(other), "commit", "--allow-empty", "-m", "init"],
+        check=True,
+        capture_output=True,
+        env={
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@test.com",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@test.com",
+        },
+    )
+    init_project(str(other))
+    other_db = get_db(str(other))
+    try:
+        _rows(other, other_db, 1)
+    finally:
+        other_db.close()
+    paths = []
+    real_run = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        if cmd[0] != "claude":
+            return real_run(cmd, *args, **kwargs)
+        _, prompt = cmd[2].split("\n\n---\n\n", 1)
+        payload = json.loads(prompt)
+        paths.append((payload["repository_path"], kwargs["cwd"]))
+        return subprocess.CompletedProcess(cmd, 0, stdout=_valid_response(prompt))
+
+    monkeypatch.setattr("entirecontext.core.llm.subprocess.run", run)
+    result = CliRunner().invoke(
+        app, ["futures", "enrich-backlog", "--repo", str(linked), "--repo", str(main), "--repo", str(other)]
+    )
+    assert result.exit_code == 0, result.output
+    assert paths == [(str(main), str(linked)), (str(other), str(other))]
+
+
+def test_explicit_repo_respects_disabled_enrich_without_model_call(ec_repo, ec_db, monkeypatch):
+    _rows(ec_repo, ec_db, 1)
+    pending = create_checkpoint(ec_db, _create_test_session(ec_db), _get_head(ec_repo))
+    from entirecontext.core.config import load_config as original_load
+    from copy import deepcopy
+
+    def disabled(path):
+        config = deepcopy(original_load(path))
+        config["futures"]["assess_enrich"] = False
+        return config
+
+    monkeypatch.setattr("entirecontext.core.config.load_config", disabled)
+    monkeypatch.setattr(
+        "entirecontext.core.llm.get_backend", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("model call"))
+    )
+    result = CliRunner().invoke(app, ["futures", "enrich-backlog", "--repo", str(ec_repo)])
+    assert result.exit_code == 0, result.output
+    assert "enrichment disabled" in result.output
+    assert ec_db.execute("SELECT model_name FROM assessments LIMIT 1").fetchone()[0] == "rule-based"
+    assert (
+        ec_db.execute("SELECT model_name FROM assessments WHERE checkpoint_id = ?", (pending["id"],)).fetchone()[0]
+        == "rule-based"
+    )
+
+
+def test_invalid_repo_rejected_before_processing(ec_repo, ec_db, tmp_path, monkeypatch):
+    _rows(ec_repo, ec_db, 1)
+    monkeypatch.setattr(
+        "entirecontext.core.llm.get_backend", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("model call"))
+    )
+    result = CliRunner().invoke(
+        app, ["futures", "enrich-backlog", "--repo", str(ec_repo), "--repo", str(tmp_path / "missing")]
+    )
+    assert result.exit_code == 1
+    assert ec_db.execute("SELECT model_name FROM assessments LIMIT 1").fetchone()[0] == "rule-based"
+
+
+def test_oversized_input_is_deferred_and_reported(ec_repo, ec_db, monkeypatch):
+    _rows(ec_repo, ec_db, 1)
+    ec_db.execute("UPDATE checkpoints SET diff_summary = ?", ("x" * 3001,))
+    monkeypatch.setattr(
+        "entirecontext.core.llm.get_backend", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("model call"))
+    )
+    result = _invoke(ec_repo)
+    assert result.exit_code == 0, result.output
+    assert "Deferred oversized: 1" in result.output
+    assert ec_db.execute("SELECT model_name FROM assessments LIMIT 1").fetchone()[0] == "rule-based"
+
+
 def test_failure_stop_backoff_and_retry(ec_repo, ec_db, monkeypatch):
     _rows(ec_repo, ec_db, 2)
     calls = []
@@ -44,14 +251,14 @@ def test_failure_stop_backoff_and_retry(ec_repo, ec_db, monkeypatch):
     monkeypatch.setattr("entirecontext.core.enrichment_claims.time.time", lambda: 1000)
     first = _invoke(ec_repo)
     assert first.exit_code == 0, first.output
-    assert len(calls) == 2
+    assert len(calls) == 1
     second = _invoke(ec_repo)
     assert second.exit_code == 0, second.output
-    assert len(calls) == 2
+    assert len(calls) == 1
     monkeypatch.setattr("entirecontext.core.enrichment_claims.time.time", lambda: 1900)
     third = _invoke(ec_repo)
     assert third.exit_code == 0, third.output
-    assert len(calls) > 2
+    assert len(calls) > 1
 
 
 def test_success_once_and_overlap(ec_repo, ec_db, monkeypatch):
@@ -61,10 +268,10 @@ def test_success_once_and_overlap(ec_repo, ec_db, monkeypatch):
     barrier = Barrier(2)
 
     class Backend:
-        def complete(self, *_):
+        def complete(self, _, prompt):
             with guard:
                 calls.append(1)
-            return '{"verdict": "neutral", "impact_summary": "ok"}'
+            return _valid_response(prompt)
 
     monkeypatch.setattr("entirecontext.core.llm.get_backend", lambda *a, **kw: Backend())
     roots = get_repo_roots(str(ec_repo))
@@ -78,13 +285,13 @@ def test_success_once_and_overlap(ec_repo, ec_db, monkeypatch):
     with ThreadPoolExecutor(max_workers=2) as pool:
         for future in [pool.submit(run) for _ in range(2)]:
             future.result(timeout=60)
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert _invoke(ec_repo).exit_code == 0
-    assert len(calls) == 2
+    assert len(calls) == 1
 
 
 def test_two_consecutive_failures_stop_without_touching_later_rows(ec_repo, ec_db, monkeypatch):
-    _rows(ec_repo, ec_db, 3)
+    _rows(ec_repo, ec_db, 11)
     calls = []
 
     class Backend:
@@ -96,7 +303,7 @@ def test_two_consecutive_failures_stop_without_touching_later_rows(ec_repo, ec_d
     monkeypatch.setattr("entirecontext.core.enrichment_claims.time.time", lambda: 1000)
     assert _invoke(ec_repo).exit_code == 0
     assert len(calls) == 2
-    # The third row was never attempted, so it is the only one ready right away.
+    # The eleventh row was never attempted, so it is the only one ready right away.
     assert _invoke(ec_repo).exit_code == 0
     assert len(calls) == 3
     third = _invoke(ec_repo)
@@ -105,7 +312,7 @@ def test_two_consecutive_failures_stop_without_touching_later_rows(ec_repo, ec_d
 
 
 def test_lease_cannot_expire_on_rows_waiting_in_a_slow_batch(ec_repo, ec_db, monkeypatch):
-    """Each call fits its lease, but the batch outlasts one; a second run must not take the row in flight."""
+    """A second invocation cannot take rows while the first batch owns their leases."""
     _rows(ec_repo, ec_db, 3)
     clock = [1000.0]
     calls = []
@@ -114,31 +321,31 @@ def test_lease_cannot_expire_on_rows_waiting_in_a_slow_batch(ec_repo, ec_db, mon
     monkeypatch.setattr("entirecontext.core.enrichment_claims.time.time", lambda: clock[0])
 
     class Backend:
-        def complete(self, *_):
+        def complete(self, _, prompt):
             calls.append(1)
             clock[0] += 1000  # well under the 1800 s lease per call; 3000 s for the batch
-            if len(calls) == 3:
+            if len(calls) == 1:
                 # A second run starts while the first is still waiting on its third row.
                 futures_enrich_backlog()
-            return '{"verdict": "neutral", "impact_summary": "ok"}'
+            return _valid_response(prompt)
 
     monkeypatch.setattr("entirecontext.core.llm.get_backend", lambda *a, **kw: Backend())
     futures_enrich_backlog()
-    assert len(calls) == 3
+    assert len(calls) == 1
 
 
-def test_one_run_makes_at_most_ten_backend_calls(ec_repo, ec_db, monkeypatch):
+def test_one_run_makes_at_most_two_batch_calls(ec_repo, ec_db, monkeypatch):
     _rows(ec_repo, ec_db, 12)
     calls = []
 
     class Backend:
-        def complete(self, *_):
+        def complete(self, _, prompt):
             calls.append(1)
-            return '{"verdict": "neutral", "impact_summary": "ok"}'
+            return _valid_response(prompt)
 
     monkeypatch.setattr("entirecontext.core.llm.get_backend", lambda *a, **kw: Backend())
     assert _invoke(ec_repo).exit_code == 0
-    assert len(calls) == 10
+    assert len(calls) == 2
 
 
 def test_stale_candidate_snapshot_is_revalidated_after_claim(ec_repo, ec_db, monkeypatch):
@@ -150,10 +357,10 @@ def test_stale_candidate_snapshot_is_revalidated_after_claim(ec_repo, ec_db, mon
     a_finished = Event()
 
     class Backend:
-        def complete(self, *_):
+        def complete(self, _, prompt):
             with guard:
                 calls.append(current_thread().name)
-            return '{"verdict": "neutral", "impact_summary": "ok"}'
+            return _valid_response(prompt)
 
     monkeypatch.setattr("entirecontext.core.llm.get_backend", lambda *a, **kw: Backend())
     original = auto_assess.get_enrichment_candidates
