@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from urllib.request import Request, urlopen
+import re
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
 
 
 def strip_markdown_fences(content: str) -> str:
@@ -133,6 +134,72 @@ class OllamaBackend(LLMBackend):
         return data["message"]["content"]
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class OMLXBackend(LLMBackend):
+    """Opt-in OpenAI-compatible backend restricted to numeric loopback HTTP."""
+
+    MAX_RESPONSE_BYTES = 1024 * 1024
+
+    def __init__(self, model: str | None = None):
+        if not model or not model.strip():
+            raise ValueError("omlx requires an explicit model ID")
+        super().__init__(model)
+        self.base_url = os.environ.get("OMLX_BASE_URL", "http://127.0.0.1:8000/v1")
+        if not re.fullmatch(r"http://(?:127\.0\.0\.1|\[::1\]):[0-9]{1,5}/v1/?", self.base_url):
+            raise ValueError("OMLX_BASE_URL must be numeric loopback HTTP with port and exact /v1 path")
+        port = int(self.base_url.split(":")[-1].split("/")[0])
+        if not 1 <= port <= 65535:
+            raise ValueError("OMLX_BASE_URL port must be between 1 and 65535")
+        self.api_key = os.environ.get("OMLX_API_KEY")
+
+    def complete(self, system: str, user: str, *, schema: dict | None = None) -> str:
+        response_format = (
+            {"type": "json_object"}
+            if schema is None
+            else {
+                "type": "json_schema",
+                "json_schema": {"name": "futures_enrichment", "strict": True, "schema": schema},
+            }
+        )
+        payload = json.dumps(
+            {
+                "model": self.model,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                "stream": False,
+                "max_tokens": 4096,
+                "response_format": response_format,
+                "temperature": 0,
+                "enable_thinking": False,
+            }
+        ).encode()
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        req = Request(f"{self.base_url.rstrip('/')}/chat/completions", data=payload, headers=headers)
+        opener = build_opener(ProxyHandler({}), _NoRedirect())
+        with opener.open(req, timeout=30) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"omlx returned HTTP {resp.status}")
+            raw = resp.read(self.MAX_RESPONSE_BYTES + 1)
+        if len(raw) > self.MAX_RESPONSE_BYTES:
+            raise ValueError("omlx response exceeds byte limit")
+        try:
+            data = json.loads(raw)
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
+            if choice.get("finish_reason") != "stop":
+                raise ValueError("omlx response did not finish normally")
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("omlx response content is missing or invalid")
+            return content
+        except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+            raise ValueError("omlx response is invalid") from exc
+
+
 class GitHubModelsBackend(LLMBackend):
     """GitHub Models backend. Uses GITHUB_TOKEN env var."""
 
@@ -171,6 +238,7 @@ BACKENDS = {
     "codex": lambda model=None: CLIBackend("codex", model),
     "claude": lambda model=None: CLIBackend("claude", model),
     "ollama": OllamaBackend,
+    "omlx": OMLXBackend,
     "github": GitHubModelsBackend,
 }
 

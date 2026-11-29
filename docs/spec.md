@@ -303,8 +303,11 @@ The `model_name` column stores the resolved value. This value is empty when the 
 | `openai` | `OPENAI_API_KEY` | `gpt-4o-mini` | `gpt-4o-mini` |
 | `github` | `GITHUB_TOKEN` | `openai/gpt-4o-mini` | `openai/gpt-4o-mini` |
 | `ollama` | None (local) | `llama3` | `llama3` |
+| `omlx` | Optional `OMLX_API_KEY` (local only) | Explicit model ID required | None |
 | `codex` | CLI subprocess | Ignored; the CLI uses its own model | — |
 | `claude` | CLI subprocess | Ignored; the CLI uses its own model | — |
+
+For `ec futures assess`, pass `--backend omlx --model MODEL_ID`. This command ignores `futures.default_backend` and defaults to `openai`. For background and backlog enrichment, set both `futures.default_backend = "omlx"` and `futures.default_model = "MODEL_ID"`. `OMLX_BASE_URL` defaults to `http://127.0.0.1:8000/v1`. It accepts only numeric loopback HTTP, an explicit port, and the exact `/v1` path. The backend sends no proxy requests or redirects. It never reads cloud API credentials. Existing defaults do not change.
 
 ## 7.2 MCP exposure `[Implemented]`
 
