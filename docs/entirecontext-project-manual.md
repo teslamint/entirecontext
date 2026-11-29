@@ -619,11 +619,16 @@ Prefer to record outcomes after use.
 - `ec futures feedback`
 - `ec futures lessons`
 - `ec futures enrich-backlog`
+- `ec futures enrich-backlog --repo /path/to/repo --repo /path/to/other-repo`
 - `ec futures relate/relationships/unrelate`
 - `ec futures trend/report/tidy-pr`
 - `ec futures worker-status/worker-stop/worker-launch`
 
 Futures commands evaluate change impact, capture feedback, generate lessons, and manage related background processing.
+Run a periodic `enrich-backlog` command from an external scheduler if you want scheduled batching.
+EntireContext does not install a schedule for this command.
+Set `futures.assess_enrich_on_session_end = false` to stop SessionEnd enrichment workers while keeping rule-based backfill.
+Set `futures.assess_enrich = false` to disable model enrichment for explicit repository runs.
 
 ### 8.7 Sync, import, purge, compact, MCP serving
 
