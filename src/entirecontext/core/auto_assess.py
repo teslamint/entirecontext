@@ -231,7 +231,7 @@ def enrich_assessment_batch(
     import json
 
     from .futures import ASSESS_RUBRIC, VALID_VERDICTS
-    from .llm import CLIBackend, get_backend, strip_markdown_fences
+    from .llm import CLIBackend, OMLXBackend, get_backend, strip_markdown_fences
 
     futures_config = config["futures"]
     backend_key = futures_config["default_backend"]
@@ -257,7 +257,33 @@ def enrich_assessment_batch(
     backend = get_backend(backend_key, futures_config.get("default_model"))
     if isinstance(backend, CLIBackend):
         backend.cwd = workspace_root
-    response = backend.complete(system, prompt)
+    if isinstance(backend, OMLXBackend):
+        fields = {
+            "slot": {"type": "string", "enum": list(slots)},
+            "verdict": {"type": "string", "enum": list(VALID_VERDICTS)},
+            **{key: {"type": "string"} for key in ("impact_summary", "roadmap_alignment", "tidy_suggestion")},
+        }
+        schema = {
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "minItems": len(slots),
+                    "maxItems": len(slots),
+                    "items": {
+                        "type": "object",
+                        "properties": fields,
+                        "required": list(fields),
+                        "additionalProperties": False,
+                    },
+                }
+            },
+            "required": ["results"],
+            "additionalProperties": False,
+        }
+        response = backend.complete(system, prompt, schema=schema)
+    else:
+        response = backend.complete(system, prompt)
     if len(response) > 32_000:
         return set()
     payload = json.loads(strip_markdown_fences(response))

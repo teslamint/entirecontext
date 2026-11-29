@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Opt-in semantic signal for prompt-time decision injection (`[decisions.semantic] enabled = false` by default). When enabled, a background worker scores decisions against each prompt, and the next prompt in the session uses those scores to add and boost decisions. Requires the `semantic` extra; any failure falls back to the existing ranking. An offline benchmark script (`scripts/experiments/semantic_ranking_benchmark.py`) measures the effect. (#293)
+- Opt-in `omlx` backend for futures assessments and enrichment (`--backend omlx --model MODEL_ID`). It sends requests to a local OpenAI-compatible server at `OMLX_BASE_URL` (default `http://127.0.0.1:8000/v1`). It accepts only numeric loopback HTTP with an explicit port, and it sends no proxy requests or redirects. Enrichment requests include a strict JSON schema for the response. Existing defaults do not change. (#300)
 
 ### Fixed
 

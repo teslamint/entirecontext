@@ -73,7 +73,7 @@ def futures_assess(
     model: Optional[str] = typer.Option(
         None, "--model", "-m", help="LLM model name (default: futures.default_model, then backend default)"
     ),
-    backend: str = typer.Option("openai", "--backend", "-b", help="LLM backend (openai|codex|claude|ollama)"),
+    backend: str = typer.Option("openai", "--backend", "-b", help="LLM backend (openai|codex|claude|ollama|omlx)"),
 ):
     """Assess current staged diff or a checkpoint against project roadmap."""
     from ..core.config import load_config
