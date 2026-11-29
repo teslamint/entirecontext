@@ -97,9 +97,10 @@ def test_http_failure_has_no_fallback():
         def open(self, request, timeout):
             raise OSError("loopback unavailable")
 
+    backend = get_backend("omlx", "model")
     with patch("entirecontext.core.llm.build_opener", return_value=Opener()) as build:
         with pytest.raises(OSError, match="loopback unavailable"):
-            get_backend("omlx", "model").complete("s", "u")
+            backend.complete("s", "u")
     assert build.call_count == 1
 
 
@@ -118,9 +119,10 @@ def test_rejects_bad_response(monkeypatch, body):
         def open(self, request, timeout):
             return Response(body)
 
+    backend = get_backend("omlx", "model")
     with patch("entirecontext.core.llm.build_opener", return_value=Opener()):
         with pytest.raises((ValueError, RuntimeError)):
-            get_backend("omlx", "model").complete("s", "u")
+            backend.complete("s", "u")
 
 
 def test_batch_sets_schema_and_saves_results_by_slot(ec_repo, ec_db, monkeypatch):
