@@ -307,7 +307,7 @@ The `model_name` column stores the resolved value. This value is empty when the 
 | `codex` | CLI subprocess | Ignored; the CLI uses its own model | — |
 | `claude` | CLI subprocess | Ignored; the CLI uses its own model | — |
 
-Select `omlx` with `--backend omlx --model MODEL_ID` or set both `futures.default_backend = "omlx"` and `futures.default_model = "MODEL_ID"`. `OMLX_BASE_URL` defaults to `http://127.0.0.1:8000/v1`. It accepts only numeric loopback HTTP, an explicit port, and the exact `/v1` path. The backend sends no proxy requests or redirects. It never reads cloud API credentials. Existing defaults do not change.
+For `ec futures assess`, pass `--backend omlx --model MODEL_ID`. This command ignores `futures.default_backend` and defaults to `openai`. For background and backlog enrichment, set both `futures.default_backend = "omlx"` and `futures.default_model = "MODEL_ID"`. `OMLX_BASE_URL` defaults to `http://127.0.0.1:8000/v1`. It accepts only numeric loopback HTTP, an explicit port, and the exact `/v1` path. The backend sends no proxy requests or redirects. It never reads cloud API credentials. Existing defaults do not change.
 
 ## 7.2 MCP exposure `[Implemented]`
 
