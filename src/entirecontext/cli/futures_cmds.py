@@ -290,7 +290,12 @@ def futures_enrich_backlog(
 
 
 def _enrich_repo_backlog(roots, config, *, respect_opt_out):
-    from ..core.auto_assess import enrich_assessment_batch, get_enrichment_candidates, is_enrichable
+    from ..core.auto_assess import (
+        count_oversized_enrichment_candidates,
+        enrich_assessment_batch,
+        get_enrichment_candidates,
+        is_enrichable,
+    )
     from ..core.enrichment_claims import claim_candidates, record_failure, record_success
     from ..db import get_db
 
@@ -312,26 +317,25 @@ def _enrich_repo_backlog(roots, config, *, respect_opt_out):
     window_days = config.get("futures", {}).get("assess_backfill_window_days", 7)
     conn = get_db(repo_path)
     try:
-        candidates = get_enrichment_candidates(conn, window_days=window_days, limit=50)
+        # A single input has a hard cap; oversized rows are excluded in SQL and reported, not truncated.
+        deferred = count_oversized_enrichment_candidates(conn, window_days=window_days)
+        candidates = get_enrichment_candidates(conn, window_days=window_days, limit=50, exclude_oversized=True)
         if not candidates:
-            console.print(f"[dim]{repo_path}: No assessments to enrich.[/dim]")
+            if deferred:
+                console.print(f"[dim]{repo_path}: No assessments ready to enrich. Deferred oversized: {deferred}[/dim]")
+            else:
+                console.print(f"[dim]{repo_path}: No assessments to enrich.[/dim]")
             return
         attempted = 0
         enriched = 0
         failed_ids = []
         batch_calls = 0
-        deferred = 0
         offset = 0
         while offset < len(candidates) and attempted < 10 and batch_calls < 2:
             group = []
             while offset < len(candidates) and len(group) < 5 and attempted + len(group) < 10:
-                candidate = candidates[offset]
+                group.append(candidates[offset])
                 offset += 1
-                # A single input has a hard cap. Report it instead of silently truncating evidence.
-                if len(candidate.get("diff_summary") or "") > 3000 or len(candidate.get("impact_summary") or "") > 1000:
-                    deferred += 1
-                    continue
-                group.append(candidate)
             if not group:
                 break
             claimed = claim_candidates(repo_path, group, max_claims=5)

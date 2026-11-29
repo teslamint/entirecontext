@@ -100,8 +100,18 @@ def backfill_unassessed_checkpoints(
     return count
 
 
+ENRICH_MAX_DIFF_CHARS = 3000
+ENRICH_MAX_IMPACT_CHARS = 1000
+_OVERSIZED_SQL = "(COALESCE(length(c.diff_summary), 0) > ? OR COALESCE(length(a.impact_summary), 0) > ?)"
+
+
 def get_enrichment_candidates(
-    conn: sqlite3.Connection, session_id: str | None = None, window_days: int = 7, limit: int = 10
+    conn: sqlite3.Connection,
+    session_id: str | None = None,
+    window_days: int = 7,
+    limit: int = 10,
+    *,
+    exclude_oversized: bool = False,
 ) -> list[dict]:
     query = """
         WITH eligible AS (
@@ -121,6 +131,10 @@ def get_enrichment_candidates(
     if session_id:
         query += " AND c.session_id = ?"
         params.append(session_id)
+    if exclude_oversized:
+        # Filter in SQL so oversized rows cannot fill the LIMIT and starve fitting rows.
+        query += f" AND NOT {_OVERSIZED_SQL}"
+        params += [ENRICH_MAX_DIFF_CHARS, ENRICH_MAX_IMPACT_CHARS]
     query += """
         )
         SELECT id, checkpoint_id, verdict, model_name, impact_summary,
@@ -132,6 +146,17 @@ def get_enrichment_candidates(
     params.append(limit)
 
     return [dict(row) for row in conn.execute(query, params).fetchall()]
+
+
+def count_oversized_enrichment_candidates(conn: sqlite3.Connection, window_days: int = 7) -> int:
+    """Count eligible rows deferred because one input exceeds the per-input hard cap."""
+    row = conn.execute(
+        "SELECT COUNT(*) FROM assessments a JOIN checkpoints c ON a.checkpoint_id = c.id"
+        " WHERE a.model_name = 'rule-based' AND a.feedback IS NULL"
+        f" AND a.created_at >= datetime('now', ?) AND {_OVERSIZED_SQL}",
+        (f"-{window_days} days", ENRICH_MAX_DIFF_CHARS, ENRICH_MAX_IMPACT_CHARS),
+    ).fetchone()
+    return row[0]
 
 
 def is_enrichable(conn: sqlite3.Connection, assessment_id: str) -> bool:

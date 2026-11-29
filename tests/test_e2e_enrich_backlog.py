@@ -33,6 +33,11 @@ def _invoke(ec_repo):
         return CliRunner().invoke(app, ["futures", "enrich-backlog"])
 
 
+def _text(output):
+    """Rich wraps console lines at terminal width; compare phrases on collapsed whitespace."""
+    return " ".join(output.split())
+
+
 def _valid_response(prompt):
     return json.dumps(
         {
@@ -207,7 +212,7 @@ def test_explicit_repo_respects_disabled_enrich_without_model_call(ec_repo, ec_d
     )
     result = CliRunner().invoke(app, ["futures", "enrich-backlog", "--repo", str(ec_repo)])
     assert result.exit_code == 0, result.output
-    assert "enrichment disabled" in result.output
+    assert "enrichment disabled" in _text(result.output)
     assert ec_db.execute("SELECT model_name FROM assessments LIMIT 1").fetchone()[0] == "rule-based"
     assert (
         ec_db.execute("SELECT model_name FROM assessments WHERE checkpoint_id = ?", (pending["id"],)).fetchone()[0]
@@ -235,8 +240,32 @@ def test_oversized_input_is_deferred_and_reported(ec_repo, ec_db, monkeypatch):
     )
     result = _invoke(ec_repo)
     assert result.exit_code == 0, result.output
-    assert "Deferred oversized: 1" in result.output
+    assert "Deferred oversized: 1" in _text(result.output)
     assert ec_db.execute("SELECT model_name FROM assessments LIMIT 1").fetchone()[0] == "rule-based"
+
+
+def test_fitting_row_after_fifty_oversized_rows_is_enriched(ec_repo, ec_db, monkeypatch):
+    ids = _rows(ec_repo, ec_db, 51)
+    fitting = ids[0]  # created first, so it ranks after the 50 newer oversized rows
+    ec_db.execute(
+        "UPDATE checkpoints SET diff_summary = ? WHERE id IN (SELECT checkpoint_id FROM assessments WHERE id != ?)",
+        ("x" * 3001, fitting),
+    )
+    ec_db.commit()
+    calls = []
+
+    class Backend:
+        def complete(self, system, prompt):
+            calls.append(json.loads(prompt))
+            return _valid_response(prompt)
+
+    monkeypatch.setattr("entirecontext.core.llm.get_backend", lambda *a, **kw: Backend())
+    result = _invoke(ec_repo)
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+    assert len(calls[0]["inputs"]) == 1
+    assert "Deferred oversized: 50" in _text(result.output)
+    assert ec_db.execute("SELECT model_name FROM assessments WHERE id = ?", (fitting,)).fetchone()[0] != "rule-based"
 
 
 def test_failure_stop_backoff_and_retry(ec_repo, ec_db, monkeypatch):
@@ -308,7 +337,7 @@ def test_two_consecutive_failures_stop_without_touching_later_rows(ec_repo, ec_d
     assert len(calls) == 3
     third = _invoke(ec_repo)
     assert len(calls) == 3
-    assert "No assessments ready to enrich" in third.output
+    assert "No assessments ready to enrich" in _text(third.output)
 
 
 def test_lease_cannot_expire_on_rows_waiting_in_a_slow_batch(ec_repo, ec_db, monkeypatch):
