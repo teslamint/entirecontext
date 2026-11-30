@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- EC no longer records its own LLM backend calls as sessions. Before, the Claude CLI and Codex CLI calls for assessments, decision extraction, and intent summaries ran this repository's hooks, so each call became a one-turn session. `CLIBackend` now sets `EC_BACKEND_CALL=1` in the child process, and the hooks skip capture when it is set. Codex notify still forwards the event to the upstream notify command. Schema v22 adds `sessions.backend_call` and marks the existing backend-call sessions. A session is marked when its only turn starts with one of the six EC backend prompts and contains the backend prompt separator. No row is deleted.
+- EC no longer records its own LLM backend calls as sessions. Before, the Claude CLI and Codex CLI calls for assessments, decision extraction, and intent summaries ran this repository's hooks, so each call became a one-turn session. `CLIBackend` now sets `EC_BACKEND_CALL=1` in the child process, and the hooks skip capture when it is set. Codex notify still forwards the event to the upstream notify command. Telemetry that such a call records through the CLI or an MCP tool no longer attaches to an open user session. Schema v22 adds `sessions.backend_call` and marks the existing backend-call sessions. A session is marked when its only turn starts with one of the six EC backend prompts and contains the backend prompt separator. No row is deleted.
 
 ## [0.18.0] - 2026-11-30
 

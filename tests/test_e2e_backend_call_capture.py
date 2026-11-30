@@ -115,6 +115,41 @@ def test_hooks_capture_without_backend_marker(ec_repo, isolated_global_config, q
     assert counts["turns"] == 1
 
 
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "unmarked-control"])
+def test_backend_call_telemetry_is_not_attributed_to_open_session(
+    ec_repo, isolated_global_config, quiet_workers, monkeypatch, marked
+):
+    """A backend child that runs `ec search` or an EC MCP tool has no session of its own.
+
+    Its telemetry must not attach to the user's open session, or it would count toward
+    that session's selections and applications.
+    """
+    from entirecontext.mcp import runtime
+
+    monkeypatch.delenv(MARKER, raising=False)
+    handle_hook("SessionStart", data=_payload(ec_repo))
+    handle_hook("UserPromptSubmit", data=_payload(ec_repo))
+    if marked:
+        monkeypatch.setenv(MARKER, "1")
+
+    conn = get_db(str(ec_repo))
+    try:
+        event_id = runtime.record_search_event(
+            conn,
+            query="q",
+            search_type="fts",
+            target="decision",
+            result_count=0,
+            latency_ms=1,
+            workspace_root=str(ec_repo),
+        )
+        session_id = conn.execute("SELECT session_id FROM retrieval_events WHERE id = ?", (event_id,)).fetchone()[0]
+    finally:
+        conn.close()
+
+    assert session_id == (None if marked else "s-backend-1")
+
+
 def _write_codex_rollout(codex_home: Path, *, session_id: str, cwd: str) -> None:
     session_dir = codex_home / "sessions" / "2026" / "11" / "30"
     session_dir.mkdir(parents=True, exist_ok=True)
