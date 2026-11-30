@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The `ollama` and `omlx` backends now share one local OpenAI-compatible backend. `ollama` sends requests to `http://127.0.0.1:11434/v1/chat/completions` instead of `http://localhost:11434/api/chat`. It now has the same limits as `omlx`: numeric loopback only, no proxies or redirects, a 120-second timeout, and a 1 MiB response cap. Batch enrichment sends a strict JSON schema to both backends. (#301)
+- `scripts/validate_plan.py validate` now fails when a test named as `retained` or `merged` in a Plan's Spec Test Disposition table has no matching `def` or `class` in a Python file under `tests/`. `record` does not check this, because the tests are written after the Plan is approved. (#302)
 
 ### Documented
 

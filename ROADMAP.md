@@ -411,7 +411,7 @@ Carry-forward after v0.17.0 ([retro](docs/retros/2026-11-05-v0170-release-retro.
 
 Target for the carry-forwards of the [Signal C retro](docs/retros/2026-11-05-signal-c-prompt-ranking-retro.md).
 
-- [ ] **Check that each retained Spec test exists** — `scripts/validate_plan.py validate` checks the Spec Test Disposition table against the Specification, but not that each `retained` or `merged` test function exists. PR #293 merged without `test_two_pass_semantic_candidate_surfaces_on_next_prompt`, which a range edit removed after review; the [Signal C retro](docs/retros/2026-11-05-signal-c-prompt-ranking-retro.md) registered this. _(process, P2)_
+- [x] **Check that each retained Spec test exists** — `scripts/validate_plan.py validate` now fails when a `retained` or `merged` Plan test has no matching definition under `tests/`. Replayed on the tree before #294, it reports the missing `test_two_pass_semantic_candidate_surfaces_on_next_prompt`. (#302)
 
 - [ ] **Successor-chain resolution ignores `until`** — `rank_related_decisions` filters candidates by `since`/`until`, but chain collapse fetches the terminal successor without that filter, so a temporal query can return a decision created after `until`. The Signal C benchmark removes such results itself; MCP, CLI, and TQL callers still see them. _(edge-case, P3)_
 

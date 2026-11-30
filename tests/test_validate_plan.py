@@ -81,6 +81,9 @@ def _contract(
 """,
         encoding="utf-8",
     )
+    test_file = tmp_path / "tests/test_sample.py"
+    test_file.parent.mkdir(parents=True, exist_ok=True)
+    test_file.write_text("def test_behavior():\n    pass\n\n\ndef test_combined():\n    pass\n", encoding="utf-8")
     return plan, spec, tmp_path / EVIDENCE
 
 
@@ -125,6 +128,30 @@ def test_validate_rejects_merged_test_without_rationale(tmp_path: Path) -> None:
 
     assert result.returncode != 0
     assert "merged disposition requires rationale: test_behavior" in result.stderr
+
+
+def test_validate_rejects_retained_test_missing_from_tests(tmp_path: Path) -> None:
+    plan, spec, _ = _contract(tmp_path)
+    assert _run(tmp_path, "record", plan, spec).returncode == 0
+    (tmp_path / "tests/test_sample.py").write_text("def test_other():\n    pass\n", encoding="utf-8")
+
+    result = _run(tmp_path, "validate", plan, spec)
+
+    assert result.returncode != 0
+    assert "Plan test not found under tests/: test_behavior" in result.stderr
+
+
+def test_validate_rejects_merged_test_missing_from_tests(tmp_path: Path) -> None:
+    plan, spec, _ = _contract(
+        tmp_path,
+        disposition_row="| `test_behavior` | merged | `TestSample::test_gone` | Folded in. |",
+    )
+    assert _run(tmp_path, "record", plan, spec).returncode == 0
+
+    result = _run(tmp_path, "validate", plan, spec)
+
+    assert result.returncode != 0
+    assert "Plan test not found under tests/: TestSample::test_gone" in result.stderr
 
 
 def test_validate_ignores_headings_inside_testing_fences(tmp_path: Path) -> None:
