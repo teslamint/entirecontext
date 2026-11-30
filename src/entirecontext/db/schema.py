@@ -1,6 +1,6 @@
 """Database schema definitions for EntireContext."""
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 
 # Minimum SQLite version required (for JSON functions)
 MIN_SQLITE_VERSION = "3.38.0"
@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     workspace_root TEXT,
     worktree_git_dir TEXT,
     git_branch TEXT,
+    backend_call INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (project_id) REFERENCES projects(id),
     FOREIGN KEY (agent_id) REFERENCES agents(id)
 );
