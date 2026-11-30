@@ -69,7 +69,7 @@ Storage
 
 ## 3. Data Model
 
-Schema version: **21**.
+Schema version: **22**.
 Minimum SQLite version: **3.38.0+**.
 
 Reference:
@@ -86,6 +86,8 @@ Reference:
 - `retrieval_events`, `retrieval_selections`, `context_applications`
 - `operation_events`, `decision_candidates`
 - `sync_metadata`
+
+`sessions.backend_call` (schema v22) is 1 for a session that is one of EC's own LLM backend calls. Schema v22 marks the sessions recorded before the capture fix. A session is marked when its only turn starts with one of the six EC backend prompts and contains the `CLIBackend` prompt separator. New backend calls are not recorded (see 4.3). No row is deleted.
 
 ### 3.2 Search indexes `[Implemented]`
 
@@ -183,6 +185,8 @@ Install location and format:
 `ec disable` removes the selected agent integration and the agent-neutral repository Git hooks. By default, it preserves the shared user-level MCP entry. `--remove-mcp` explicitly removes only a standard `entirecontext` stdio entry. It preserves sibling servers, unrelated settings, and nonstandard entries. The flag also authorizes removal of an identical standard entry that a user configured manually.
 
 Package health and MCP activation are separate checks. A successful `ec --help` or package reinstall does not enable a Codex MCP registration with `enabled = false` in `~/.codex/config.toml`. Enable that registration in Codex configuration.
+
+EC's own backend calls are not captured. `CLIBackend` runs the Claude CLI or the Codex CLI with `EC_BACKEND_CALL=1` in the child process environment. These CLIs run the repository hooks. When `EC_BACKEND_CALL` is set, `ec hook handle` exits with code 0 and writes nothing. `ec hook codex-notify` forwards the event to the upstream notify command and then skips ingestion. Do not set `EC_BACKEND_CALL` in a user shell, because it turns off capture there.
 
 Exit codes:
 
@@ -515,7 +519,7 @@ The value `0` restores pure recency ordering.
 
 ## Phase 8: Dashboard, Graph, AST & Advanced Features
 
-- `[Implemented]` Team dashboard (`ec dashboard`)
+- `[Implemented]` Team dashboard (`ec dashboard`). Session-derived counts and rates exclude sessions with `backend_call = 1`, and the sessions block reports `excluded_backend_calls`. Telemetry rows without a session stay counted. Checkpoint and assessment totals include every row.
 - `[Implemented]` Knowledge graph (`ec graph`)
 - `[Implemented]` Code search over abstract syntax trees (AST) (`ec ast-search`)
 - `[Implemented]` Memory consolidation (`ec session consolidate`) and storage compaction (`ec compact`)
