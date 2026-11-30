@@ -104,6 +104,7 @@ class Contract:
     plan_text: str
     spec_text: str
     checks: tuple[PlanCheck, ...]
+    plan_tests: tuple[str, ...]
 
     @property
     def plan_relative(self) -> str:
@@ -247,7 +248,7 @@ def _substantive(value: str) -> bool:
     return value.strip().casefold() not in {"", "-", "—", "n/a", "none"}
 
 
-def _plan_dispositions(plan_text: str, spec_tests: list[str]) -> None:
+def _plan_dispositions(plan_text: str, spec_tests: list[str]) -> tuple[str, ...]:
     section = _section(plan_text, "## Spec Test Disposition")
     lines = section.split("\n")
     try:
@@ -307,6 +308,26 @@ def _plan_dispositions(plan_text: str, spec_tests: list[str]) -> None:
                 raise ContractError(f"dropped disposition must not name a Plan test: {spec_id}")
             if not _substantive(rationale):
                 raise ContractError(f"dropped disposition requires rationale: {spec_id}")
+
+    planned: list[str] = []
+    for spec_id in spec_tests:
+        disposition, plan_ids, _ = rows[spec_id]
+        if disposition in {"retained", "merged"}:
+            planned.extend(plan_id for plan_id in plan_ids if plan_id not in planned)
+    return tuple(planned)
+
+
+def _plan_test_exists(root: Path, test_id: str) -> bool:
+    """Find each `Class::test` part as a def or class in a Python file under tests/."""
+    names = [part.rsplit(".", 1)[-1] for part in test_id.split("::")]
+    patterns = [
+        re.compile(rf"^[ \t]*(?:async[ \t]+def|def|class)[ \t]+{re.escape(name)}\b", re.MULTILINE) for name in names
+    ]
+    for file in sorted((root / "tests").rglob("*.py")):
+        text = file.read_text(encoding="utf-8", errors="replace")
+        if all(pattern.search(text) for pattern in patterns):
+            return True
+    return False
 
 
 def _parse_check_info(
@@ -512,10 +533,10 @@ def _load_contract(root: Path, plan_arg: str, spec_arg: str) -> Contract:
     spec_path = _resolve_checkout_file(root, spec_arg, "Specification")
     plan_text = _read_utf8_lf(plan_path, "Plan")
     spec_text = _read_utf8_lf(spec_path, "Specification")
-    _plan_dispositions(plan_text, _spec_test_ids(spec_text))
+    plan_tests = _plan_dispositions(plan_text, _spec_test_ids(spec_text))
     plan_relative = plan_path.relative_to(root).as_posix()
     checks = _plan_checks(root, plan_relative, plan_text)
-    return Contract(root, plan_path, spec_path, plan_text, spec_text, checks)
+    return Contract(root, plan_path, spec_path, plan_text, spec_text, checks, plan_tests)
 
 
 def _record_sha256(payload: dict[str, Any]) -> str:
@@ -798,7 +819,14 @@ def _validate_evidence(contract: Contract, check: PlanCheck) -> None:
 def _validate(contract: Contract) -> int:
     for check in contract.checks:
         _validate_evidence(contract, check)
-    print(f"plan contract valid: {len(contract.checks)} check(s), evidence and Spec dispositions verified")
+    # Record runs before the tests are written; validate runs before commit, so tests must exist by then.
+    for test_id in contract.plan_tests:
+        if not _plan_test_exists(contract.root, test_id):
+            raise ContractError(f"Plan test not found under tests/: {test_id}")
+    print(
+        f"plan contract valid: {len(contract.checks)} check(s), evidence, Spec dispositions,"
+        f" and {len(contract.plan_tests)} Plan test(s) verified"
+    )
     return 0
 
 
