@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -113,7 +114,16 @@ def get_current_session(conn, workspace_root: str | None = None) -> dict | None:
     rows without a workspace (pre-v21) predate shared worktree databases, so
     they were recorded in the project's own checkout; they are the fallback
     for that checkout but never for a linked worktree.
+
+    An EC backend call (a ``claude -p`` / ``codex exec`` child of ``CLIBackend``)
+    has no session of its own, so it gets none: anything it records, such as a
+    checkpoint, search event, or context application, must not attach to an open
+    user session.
     """
+    from .llm import BACKEND_CALL_ENV
+
+    if os.environ.get(BACKEND_CALL_ENV):
+        return None
     if workspace_root is None:
         row = conn.execute(
             "SELECT * FROM sessions WHERE ended_at IS NULL ORDER BY last_activity_at DESC LIMIT 1"

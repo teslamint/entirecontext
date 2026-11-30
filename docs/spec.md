@@ -186,7 +186,7 @@ Install location and format:
 
 Package health and MCP activation are separate checks. A successful `ec --help` or package reinstall does not enable a Codex MCP registration with `enabled = false` in `~/.codex/config.toml`. Enable that registration in Codex configuration.
 
-EC's own backend calls are not captured. `CLIBackend` runs the Claude CLI or the Codex CLI with `EC_BACKEND_CALL=1` in the child process environment. These CLIs run the repository hooks. When `EC_BACKEND_CALL` is set, `ec hook handle` exits with code 0 and writes nothing. `ec hook codex-notify` forwards the event to the upstream notify command and then skips ingestion. A search, selection, or context application that the child records through the CLI or an MCP tool gets no session, so it does not count toward an open user session. Do not set `EC_BACKEND_CALL` in a user shell, because it turns off capture there.
+EC's own backend calls are not captured. `CLIBackend` runs the Claude CLI or the Codex CLI with `EC_BACKEND_CALL=1` in the child process environment. These CLIs run the repository hooks. When `EC_BACKEND_CALL` is set, `ec hook handle` exits with code 0 and writes nothing. `ec hook codex-notify` forwards the event to the upstream notify command and then skips ingestion. The child has no current session. A search, selection, context application, or decision outcome that it records through the CLI or an MCP tool gets no session, even when it uses a selection from a user session. `ec checkpoint create` without `--session` fails in the child. Do not set `EC_BACKEND_CALL` in a user shell, because it turns off capture there.
 
 Exit codes:
 

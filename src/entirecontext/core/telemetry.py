@@ -25,10 +25,6 @@ def detect_current_context(conn, workspace_root: str | None = None) -> tuple[str
     active checkout's ``workspace_root``; otherwise the most recent open
     session of any worktree is returned.
     """
-    # An EC backend call (claude -p / codex exec child) has no session of its own;
-    # its telemetry must not attach to whatever user session is open.
-    if os.environ.get(BACKEND_CALL_ENV):
-        return None, None
     session = get_current_session(conn, workspace_root=workspace_root)
     if not session:
         return None, None

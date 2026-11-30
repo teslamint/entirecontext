@@ -14,7 +14,9 @@ from pathlib import Path
 
 import pytest
 
+from entirecontext.core.decisions import create_decision, record_decision_outcome
 from entirecontext.core.llm import CLIBackend
+from entirecontext.core.session import get_current_session
 from entirecontext.core.telemetry import record_context_application
 from entirecontext.db import get_db
 from entirecontext.hooks.codex_ingest import _save_state, ingest_codex_notify_event
@@ -149,6 +151,7 @@ def test_backend_call_telemetry_is_not_attributed_to_open_session(
         # A selection the user made earlier carries the user's session. A backend child
         # that applies it must not inherit that session.
         monkeypatch.delenv(MARKER, raising=False)
+        decision = create_decision(conn, title="Use SQLite", rationale="r")
         user_event = runtime.record_search_event(
             conn,
             query="q",
@@ -159,7 +162,7 @@ def test_backend_call_telemetry_is_not_attributed_to_open_session(
             workspace_root=str(ec_repo),
         )
         selection_id = runtime.record_selection(
-            conn, retrieval_event_id=user_event, result_type="decision", result_id="d1"
+            conn, retrieval_event_id=user_event, result_type="decision", result_id=decision["id"]
         )
         if marked:
             monkeypatch.setenv(MARKER, "1")
@@ -170,12 +173,30 @@ def test_backend_call_telemetry_is_not_attributed_to_open_session(
         application_session = conn.execute(
             "SELECT session_id FROM context_applications WHERE id = ?", (application["id"],)
         ).fetchone()[0]
+
+        # A decision outcome tied to the user's selection, recorded from the same process.
+        outcome = record_decision_outcome(
+            conn,
+            decision["id"],
+            "accepted",
+            retrieval_selection_id=selection_id,
+            session_id=session_id,
+            turn_id=turn_id,
+        )
+        outcome_session = conn.execute(
+            "SELECT session_id FROM decision_outcomes WHERE id = ?", (outcome["id"],)
+        ).fetchone()[0]
+
+        # `ec checkpoint create` without --session resolves the session the same way.
+        current = get_current_session(conn, workspace_root=str(ec_repo))
     finally:
         conn.close()
 
     expected = None if marked else "s-backend-1"
     assert event_session == expected
     assert application_session == expected
+    assert outcome_session == expected
+    assert (current["id"] if current else None) == expected
 
 
 def _write_codex_rollout(codex_home: Path, *, session_id: str, cwd: str) -> None:
