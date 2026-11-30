@@ -7,6 +7,7 @@ import os
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from .llm import BACKEND_CALL_ENV
 from .session import get_current_session
 
 VALID_APPLICATION_TYPES = ("reference", "decision_change", "code_reuse", "lesson_applied")
@@ -24,8 +25,6 @@ def detect_current_context(conn, workspace_root: str | None = None) -> tuple[str
     active checkout's ``workspace_root``; otherwise the most recent open
     session of any worktree is returned.
     """
-    from .llm import BACKEND_CALL_ENV
-
     # An EC backend call (claude -p / codex exec child) has no session of its own;
     # its telemetry must not attach to whatever user session is open.
     if os.environ.get(BACKEND_CALL_ENV):
@@ -174,8 +173,10 @@ def record_context_application(
             raise ValueError(f"Retrieval selection '{selection_id}' not found")
         source_type = selection["result_type"]
         source_id = selection["result_id"]
-        session_id = session_id or selection.get("session_id")
-        turn_id = turn_id or selection.get("turn_id")
+        # A backend call must not inherit the user session that made the selection.
+        if not os.environ.get(BACKEND_CALL_ENV):
+            session_id = session_id or selection.get("session_id")
+            turn_id = turn_id or selection.get("turn_id")
     elif not source_type or not source_id:
         raise ValueError("source_type and source_id are required when selection_id is not provided")
 

@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from entirecontext.core.llm import CLIBackend
+from entirecontext.core.telemetry import record_context_application
 from entirecontext.db import get_db
 from entirecontext.hooks.codex_ingest import _save_state, ingest_codex_notify_event
 from entirecontext.hooks.handler import handle_hook
@@ -143,11 +144,38 @@ def test_backend_call_telemetry_is_not_attributed_to_open_session(
             latency_ms=1,
             workspace_root=str(ec_repo),
         )
-        session_id = conn.execute("SELECT session_id FROM retrieval_events WHERE id = ?", (event_id,)).fetchone()[0]
+        event_session = conn.execute("SELECT session_id FROM retrieval_events WHERE id = ?", (event_id,)).fetchone()[0]
+
+        # A selection the user made earlier carries the user's session. A backend child
+        # that applies it must not inherit that session.
+        monkeypatch.delenv(MARKER, raising=False)
+        user_event = runtime.record_search_event(
+            conn,
+            query="q",
+            search_type="fts",
+            target="decision",
+            result_count=1,
+            latency_ms=1,
+            workspace_root=str(ec_repo),
+        )
+        selection_id = runtime.record_selection(
+            conn, retrieval_event_id=user_event, result_type="decision", result_id="d1"
+        )
+        if marked:
+            monkeypatch.setenv(MARKER, "1")
+        session_id, turn_id = runtime.detect_current_context(conn, str(ec_repo))
+        application = record_context_application(
+            conn, application_type="reference", selection_id=selection_id, session_id=session_id, turn_id=turn_id
+        )
+        application_session = conn.execute(
+            "SELECT session_id FROM context_applications WHERE id = ?", (application["id"],)
+        ).fetchone()[0]
     finally:
         conn.close()
 
-    assert session_id == (None if marked else "s-backend-1")
+    expected = None if marked else "s-backend-1"
+    assert event_session == expected
+    assert application_session == expected
 
 
 def _write_codex_rollout(codex_home: Path, *, session_id: str, cwd: str) -> None:
