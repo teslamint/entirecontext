@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
 import subprocess
@@ -15,7 +14,7 @@ from uuid import uuid4
 
 from .content_filter import redact_content
 from .context import transaction
-from .llm import BACKEND_CALL_ENV
+from .telemetry import inherited_session
 from .resolve import escape_like as _escape_like
 from .resolve import resolve_assessment_id as _resolve_assessment_id
 from .resolve import resolve_checkpoint_id as _resolve_checkpoint_id
@@ -340,9 +339,8 @@ def _resolve_outcome_context(
             raise ValueError("turn_id does not belong to session_id")
         return session_id, turn_id
 
-    # A backend call (EC_BACKEND_CALL) must not inherit the user session that made the selection.
-    if selection is not None and not os.environ.get(BACKEND_CALL_ENV):
-        return selection.get("session_id"), selection.get("turn_id")
+    if selection is not None:
+        return inherited_session(selection, None, None)
 
     return None, None
 

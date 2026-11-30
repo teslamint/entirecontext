@@ -18,6 +18,17 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def inherited_session(parent: dict, session_id: str | None, turn_id: str | None) -> tuple[str | None, str | None]:
+    """Session for a row derived from ``parent`` (an event or selection) when the caller gave none.
+
+    An EC backend call (``EC_BACKEND_CALL``) has no session of its own and must not
+    inherit the user session that created the parent row.
+    """
+    if os.environ.get(BACKEND_CALL_ENV):
+        return session_id, turn_id
+    return session_id or parent.get("session_id"), turn_id or parent.get("turn_id")
+
+
 def detect_current_context(conn, workspace_root: str | None = None) -> tuple[str | None, str | None]:
     """Return the active session and its latest turn, if any.
 
@@ -112,6 +123,7 @@ def record_retrieval_selection(
     if not event:
         raise ValueError(f"Retrieval event '{retrieval_event_id}' not found")
 
+    session_id, turn_id = inherited_session(event, session_id, turn_id)
     selection_id = str(uuid4())
     now = _now_iso()
     conn.execute(
@@ -123,8 +135,8 @@ def record_retrieval_selection(
         (
             selection_id,
             retrieval_event_id,
-            session_id or event.get("session_id"),
-            turn_id or event.get("turn_id"),
+            session_id,
+            turn_id,
             result_type,
             result_id,
             rank,
@@ -134,8 +146,8 @@ def record_retrieval_selection(
     return {
         "id": selection_id,
         "retrieval_event_id": retrieval_event_id,
-        "session_id": session_id or event.get("session_id"),
-        "turn_id": turn_id or event.get("turn_id"),
+        "session_id": session_id,
+        "turn_id": turn_id,
         "result_type": result_type,
         "result_id": result_id,
         "rank": rank,
@@ -169,10 +181,7 @@ def record_context_application(
             raise ValueError(f"Retrieval selection '{selection_id}' not found")
         source_type = selection["result_type"]
         source_id = selection["result_id"]
-        # A backend call must not inherit the user session that made the selection.
-        if not os.environ.get(BACKEND_CALL_ENV):
-            session_id = session_id or selection.get("session_id")
-            turn_id = turn_id or selection.get("turn_id")
+        session_id, turn_id = inherited_session(selection, session_id, turn_id)
     elif not source_type or not source_id:
         raise ValueError("source_type and source_id are required when selection_id is not provided")
 

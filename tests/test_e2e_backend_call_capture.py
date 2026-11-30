@@ -17,7 +17,7 @@ import pytest
 from entirecontext.core.decisions import create_decision, record_decision_outcome
 from entirecontext.core.llm import CLIBackend
 from entirecontext.core.session import get_current_session
-from entirecontext.core.telemetry import record_context_application
+from entirecontext.core.telemetry import record_context_application, record_retrieval_selection
 from entirecontext.db import get_db
 from entirecontext.hooks.codex_ingest import _save_state, ingest_codex_notify_event
 from entirecontext.hooks.handler import handle_hook
@@ -187,6 +187,12 @@ def test_backend_call_telemetry_is_not_attributed_to_open_session(
             "SELECT session_id FROM decision_outcomes WHERE id = ?", (outcome["id"],)
         ).fetchone()[0]
 
+        # `ec context select` on the user's search event, from the same process.
+        child_selection = record_retrieval_selection(conn, user_event, "decision", decision["id"])
+        selection_session = conn.execute(
+            "SELECT session_id FROM retrieval_selections WHERE id = ?", (child_selection["id"],)
+        ).fetchone()[0]
+
         # `ec checkpoint create` without --session resolves the session the same way.
         current = get_current_session(conn, workspace_root=str(ec_repo))
     finally:
@@ -196,6 +202,8 @@ def test_backend_call_telemetry_is_not_attributed_to_open_session(
     assert event_session == expected
     assert application_session == expected
     assert outcome_session == expected
+    assert selection_session == expected
+    assert child_selection["session_id"] == expected
     assert (current["id"] if current else None) == expected
 
 
