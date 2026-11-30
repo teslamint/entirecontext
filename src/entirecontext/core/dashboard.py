@@ -36,9 +36,10 @@ def get_dashboard_stats(
 
             {
                 "sessions": {
-                    "total": int,
+                    "total": int,       # EC backend-call sessions excluded everywhere
                     "active": int,      # ended_at IS NULL
                     "ended": int,       # ended_at IS NOT NULL
+                    "excluded_backend_calls": int,  # backend_call = 1 sessions left out
                     "recent": list[dict],   # up to `limit` most recent
                 },
                 "checkpoints": {
@@ -57,9 +58,14 @@ def get_dashboard_stats(
             }
     """
     since_params: list = [since] if since is not None else []
-    since_clause = " WHERE started_at >= ?" if since is not None else ""
     since_clause_ca = " WHERE created_at >= ?" if since is not None else ""
-    turns_since_clause = " WHERE s.started_at >= ?" if since is not None else ""
+    # EC's own LLM backend calls (schema v22 `backend_call`) are not sessions; every
+    # session-derived count below excludes them. Rows without a session stay counted.
+    real_session = "s.backend_call = 0"
+    not_backend_session = "(session_id IS NULL OR session_id NOT IN (SELECT id FROM sessions WHERE backend_call = 1))"
+    sessions_where = " WHERE backend_call = 0" + (" AND started_at >= ?" if since is not None else "")
+    turns_since_clause = f" WHERE {real_session}" + (" AND s.started_at >= ?" if since is not None else "")
+    session_keyed_where = f" WHERE {not_backend_session}" + (" AND created_at >= ?" if since is not None else "")
 
     # ------------------------------------------------------------------
     # Sessions
@@ -68,7 +74,7 @@ def get_dashboard_stats(
         f"SELECT COUNT(*) AS total,"
         f" SUM(CASE WHEN ended_at IS NULL THEN 1 ELSE 0 END) AS active,"
         f" SUM(CASE WHEN ended_at IS NOT NULL THEN 1 ELSE 0 END) AS ended"
-        f" FROM sessions{since_clause}",
+        f" FROM sessions{sessions_where}",
         since_params,
     ).fetchone()
 
@@ -76,13 +82,20 @@ def get_dashboard_stats(
     sessions_active = row["active"] or 0
     sessions_ended = row["ended"] or 0
 
-    recent_sessions_params = since_params + [limit]
-    recent_sessions_where = since_clause if since is not None else ""
+    excluded_backend_calls = (
+        conn.execute(
+            "SELECT COUNT(*) AS total FROM sessions WHERE backend_call = 1"
+            + (" AND started_at >= ?" if since is not None else ""),
+            since_params,
+        ).fetchone()["total"]
+        or 0
+    )
+
     recent_sessions = conn.execute(
         f"SELECT id, session_title, started_at, last_activity_at, ended_at"
-        f" FROM sessions{recent_sessions_where}"
+        f" FROM sessions{sessions_where}"
         f" ORDER BY last_activity_at DESC LIMIT ?",
-        recent_sessions_params,
+        since_params + [limit],
     ).fetchall()
 
     turns_row = conn.execute(
@@ -165,7 +178,7 @@ def get_dashboard_stats(
 
     retrieval_events_total = (
         conn.execute(
-            f"SELECT COUNT(*) AS total FROM retrieval_events{since_clause_ca}",
+            f"SELECT COUNT(*) AS total FROM retrieval_events{session_keyed_where}",
             since_params,
         ).fetchone()["total"]
         or 0
@@ -173,7 +186,7 @@ def get_dashboard_stats(
     retrieval_sessions_row = conn.execute(
         "SELECT COUNT(DISTINCT re.session_id) AS total FROM retrieval_events re"
         " JOIN sessions s ON re.session_id = s.id"
-        " WHERE s.ended_at IS NOT NULL"
+        f" WHERE s.ended_at IS NOT NULL AND {real_session}"
         + (" AND s.started_at >= ? AND re.created_at >= ?" if since is not None else ""),
         since_params * 2 if since is not None else since_params,
     ).fetchone()
@@ -181,7 +194,7 @@ def get_dashboard_stats(
 
     retrieval_selections_total = (
         conn.execute(
-            f"SELECT COUNT(*) AS total FROM retrieval_selections{since_clause_ca}",
+            f"SELECT COUNT(*) AS total FROM retrieval_selections{session_keyed_where}",
             since_params,
         ).fetchone()["total"]
         or 0
@@ -191,7 +204,7 @@ def get_dashboard_stats(
             "SELECT COUNT(DISTINCT rs.session_id) AS total"
             " FROM retrieval_selections rs"
             " JOIN sessions s ON rs.session_id = s.id"
-            " WHERE s.ended_at IS NOT NULL"
+            f" WHERE s.ended_at IS NOT NULL AND {real_session}"
             + (" AND s.started_at >= ? AND rs.created_at >= ?" if since is not None else ""),
             since_params * 2 if since is not None else since_params,
         ).fetchone()["total"]
@@ -202,7 +215,8 @@ def get_dashboard_stats(
             "SELECT COUNT(DISTINCT re.id) AS total"
             " FROM retrieval_events re"
             " JOIN retrieval_selections rs ON rs.retrieval_event_id = re.id"
-            + (" WHERE re.created_at >= ?" if since is not None else ""),
+            " WHERE (re.session_id IS NULL OR re.session_id NOT IN (SELECT id FROM sessions WHERE backend_call = 1))"
+            + (" AND re.created_at >= ?" if since is not None else ""),
             since_params,
         ).fetchone()["total"]
         or 0
@@ -212,7 +226,7 @@ def get_dashboard_stats(
         "SELECT COUNT(*) AS total,"
         " SUM(CASE WHEN retrieval_selection_id IS NOT NULL THEN 1 ELSE 0 END) AS with_selection,"
         " SUM(CASE WHEN source_type IN ('assessment', 'lesson') THEN 1 ELSE 0 END) AS lesson_reuse"
-        f" FROM context_applications{since_clause_ca}",
+        f" FROM context_applications{session_keyed_where}",
         since_params,
     ).fetchone()
     context_applications_total = applications_row["total"] or 0
@@ -225,7 +239,7 @@ def get_dashboard_stats(
             " FROM context_applications ca"
             " JOIN retrieval_selections rs ON rs.id = ca.retrieval_selection_id"
             " JOIN sessions s ON rs.session_id = s.id"
-            " WHERE s.ended_at IS NOT NULL"
+            f" WHERE s.ended_at IS NOT NULL AND {real_session}"
             + (" AND s.started_at >= ? AND rs.created_at >= ?" if since is not None else ""),
             since_params * 2 if since is not None else since_params,
         ).fetchone()["total"]
@@ -242,7 +256,7 @@ def get_dashboard_stats(
             """
         SELECT COUNT(*) AS total
         FROM sessions s
-        WHERE s.ended_at IS NOT NULL
+        WHERE s.ended_at IS NOT NULL AND s.backend_call = 0
           {since_filter}
           AND (
               EXISTS (
@@ -269,7 +283,7 @@ def get_dashboard_stats(
         SELECT COUNT(DISTINCT s.id) AS total
         FROM sessions s
         JOIN checkpoints c ON c.session_id = s.id
-        WHERE s.ended_at IS NOT NULL
+        WHERE s.ended_at IS NOT NULL AND s.backend_call = 0
           {since_filter}
           AND (
               EXISTS (
@@ -348,6 +362,7 @@ def get_dashboard_stats(
             "total": sessions_total,
             "active": sessions_active,
             "ended": sessions_ended,
+            "excluded_backend_calls": excluded_backend_calls,
             "recent": [dict(r) for r in recent_sessions],
             "avg_turns_per_session": avg_turns_per_session,
         },
