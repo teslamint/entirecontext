@@ -1714,6 +1714,27 @@ class TestStalenessHardening:
         assert stats["filtered_count"] >= 1
         assert "chain_terminal_contradicted" in stats["by_reason"] or "contradicted" in stats["by_reason"]
 
+    def test_chain_collapse_drops_terminal_created_after_until(self, ec_db):
+        """A (in window) → B (created after `until`): the chain must not surface B."""
+        a = create_decision(ec_db, title="Original in window")
+        b = create_decision(ec_db, title="Replacement after window")
+        link_decision_to_file(ec_db, a["id"], "src/window.py")
+        supersede_decision(ec_db, a["id"], b["id"])
+        ec_db.execute("UPDATE decisions SET created_at = ? WHERE id = ?", ("2026-01-10T00:00:00+00:00", a["id"]))
+        ec_db.execute("UPDATE decisions SET created_at = ? WHERE id = ?", ("2026-03-10T00:00:00+00:00", b["id"]))
+        ec_db.commit()
+
+        ranked, stats = rank_related_decisions(
+            ec_db, file_paths=["src/window.py"], until="2026-02-01", _return_stats=True
+        )
+        ids = [r["id"] for r in ranked]
+        assert b["id"] not in ids
+        assert a["id"] not in ids
+        assert stats["by_reason"].get("chain_terminal_out_of_window") == 1
+
+        in_window = rank_related_decisions(ec_db, file_paths=["src/window.py"], until="2026-04-01")
+        assert b["id"] in [r["id"] for r in in_window]
+
     def test_supersede_detects_cycle_deeper_than_depth_cap(self, ec_db):
         """PR #55 Codex review: cycle detection must work beyond the nominal
         depth cap. Build a chain of 2*cap+2 nodes (far deeper than +1) and

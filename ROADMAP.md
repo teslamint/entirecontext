@@ -413,7 +413,7 @@ Target for the carry-forwards of the [Signal C retro](docs/retros/2026-11-05-sig
 
 - [x] **Check that each retained Spec test exists** — `scripts/validate_plan.py validate` now fails when a `retained` or `merged` Plan test has no matching definition under `tests/`. Replayed on the tree before #294, it reports the missing `test_two_pass_semantic_candidate_surfaces_on_next_prompt`. (#302)
 
-- [ ] **Successor-chain resolution ignores `until`** — `rank_related_decisions` filters candidates by `since`/`until`, but chain collapse fetches the terminal successor without that filter, so a temporal query can return a decision created after `until`. The Signal C benchmark removes such results itself; MCP, CLI, and TQL callers still see them. _(edge-case, P3)_
+- [x] **Successor-chain resolution ignores `until`** — chain collapse now fetches the terminal successor with the same `since`/`until` filter as the candidates, and drops the chain when the terminal falls outside the window (`chain_terminal_out_of_window`). (#303)
 
 ## v1.0 — Loop Completes Autonomously
 
