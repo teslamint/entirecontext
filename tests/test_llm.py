@@ -12,7 +12,6 @@ import pytest
 from entirecontext.core.llm import (
     CLIBackend,
     GitHubModelsBackend,
-    OllamaBackend,
     OpenAIBackend,
     get_backend,
     strip_markdown_fences,
@@ -115,19 +114,6 @@ class TestCLIBackendComplete:
         ):
             with pytest.raises(subprocess.TimeoutExpired):
                 backend.complete("system", "user")
-
-
-class TestOllamaBackendComplete:
-    def test_success(self):
-        backend = OllamaBackend()
-        response_body = json.dumps({"message": {"content": "ollama response"}}).encode()
-        mock_resp = MagicMock()
-        mock_resp.read.return_value = response_body
-        mock_resp.__enter__ = lambda s: s
-        mock_resp.__exit__ = MagicMock(return_value=False)
-        with patch("entirecontext.core.llm.urlopen", return_value=mock_resp):
-            result = backend.complete("system", "user")
-            assert result == "ollama response"
 
 
 class TestGitHubModelsBackendComplete:

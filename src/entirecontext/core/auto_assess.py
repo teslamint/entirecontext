@@ -231,7 +231,7 @@ def enrich_assessment_batch(
     import json
 
     from .futures import ASSESS_RUBRIC, VALID_VERDICTS
-    from .llm import CLIBackend, OMLXBackend, get_backend, strip_markdown_fences
+    from .llm import CLIBackend, LocalOpenAIBackend, get_backend, strip_markdown_fences
 
     futures_config = config["futures"]
     backend_key = futures_config["default_backend"]
@@ -257,7 +257,7 @@ def enrich_assessment_batch(
     backend = get_backend(backend_key, futures_config.get("default_model"))
     if isinstance(backend, CLIBackend):
         backend.cwd = workspace_root
-    if isinstance(backend, OMLXBackend):
+    if isinstance(backend, LocalOpenAIBackend):
         fields = {
             "slot": {"type": "string", "enum": list(slots)},
             "verdict": {"type": "string", "enum": list(VALID_VERDICTS)},

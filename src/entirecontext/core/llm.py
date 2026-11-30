@@ -106,98 +106,83 @@ class CLIBackend(LLMBackend):
         return output
 
 
-class OllamaBackend(LLMBackend):
-    """Ollama local model backend."""
-
-    def __init__(self, model: str | None = None, base_url: str = "http://localhost:11434"):
-        super().__init__(model or "llama3")
-        self.base_url = base_url
-
-    def complete(self, system: str, user: str) -> str:
-        payload = json.dumps(
-            {
-                "model": self.model,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-                "stream": False,
-            }
-        ).encode()
-        req = Request(
-            f"{self.base_url}/api/chat",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-        )
-        with urlopen(req) as resp:
-            data = json.loads(resp.read())
-        return data["message"]["content"]
-
-
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 
-class OMLXBackend(LLMBackend):
-    """Opt-in OpenAI-compatible backend restricted to numeric loopback HTTP."""
+_LOOPBACK_V1 = re.compile(r"http://(?:127\.0\.0\.1|\[::1\]):([0-9]{1,5})/v1/?")
+
+
+class LocalOpenAIBackend(LLMBackend):
+    """OpenAI-compatible chat server on this machine (Ollama, oMLX), restricted to numeric loopback HTTP."""
 
     MAX_RESPONSE_BYTES = 1024 * 1024
+    # Matches CLIBackend; enrichment leases assume each call finishes within this budget.
+    TIMEOUT_SECONDS = 120
 
-    def __init__(self, model: str | None = None):
+    def __init__(
+        self,
+        name: str,
+        model: str | None = None,
+        *,
+        default_url: str,
+        url_env: str | None = None,
+        key_env: str | None = None,
+        default_model: str | None = None,
+        extra_payload: dict | None = None,
+    ):
+        model = model or default_model
         if not model or not model.strip():
-            raise ValueError("omlx requires an explicit model ID")
+            raise ValueError(f"{name} requires an explicit model ID")
         super().__init__(model)
-        self.base_url = os.environ.get("OMLX_BASE_URL", "http://127.0.0.1:8000/v1")
-        if not re.fullmatch(r"http://(?:127\.0\.0\.1|\[::1\]):[0-9]{1,5}/v1/?", self.base_url):
-            raise ValueError("OMLX_BASE_URL must be numeric loopback HTTP with port and exact /v1 path")
-        port = int(self.base_url.split(":")[-1].split("/")[0])
-        if not 1 <= port <= 65535:
-            raise ValueError("OMLX_BASE_URL port must be between 1 and 65535")
-        self.api_key = os.environ.get("OMLX_API_KEY")
+        self.name = name
+        self.base_url = os.environ.get(url_env, default_url) if url_env else default_url
+        match = _LOOPBACK_V1.fullmatch(self.base_url)
+        if not match:
+            raise ValueError(f"{name} base URL must be numeric loopback HTTP with port and exact /v1 path")
+        if not 1 <= int(match.group(1)) <= 65535:
+            raise ValueError(f"{name} base URL port must be between 1 and 65535")
+        self.api_key = os.environ.get(key_env) if key_env else None
+        self.extra_payload = dict(extra_payload or {})
 
     def complete(self, system: str, user: str, *, schema: dict | None = None) -> str:
-        response_format = (
-            {"type": "json_object"}
-            if schema is None
-            else {
+        body: dict = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "stream": False,
+            "max_tokens": 4096,
+            "temperature": 0,
+            **self.extra_payload,
+        }
+        # Only constrain output when the caller supplies a schema: other callers expect plain text or a JSON array.
+        if schema is not None:
+            body["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {"name": "futures_enrichment", "strict": True, "schema": schema},
             }
-        )
-        payload = json.dumps(
-            {
-                "model": self.model,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                "stream": False,
-                "max_tokens": 4096,
-                "response_format": response_format,
-                "temperature": 0,
-                "enable_thinking": False,
-            }
-        ).encode()
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        req = Request(f"{self.base_url.rstrip('/')}/chat/completions", data=payload, headers=headers)
+        req = Request(f"{self.base_url.rstrip('/')}/chat/completions", data=json.dumps(body).encode(), headers=headers)
         opener = build_opener(ProxyHandler({}), _NoRedirect())
-        with opener.open(req, timeout=30) as resp:
+        with opener.open(req, timeout=self.TIMEOUT_SECONDS) as resp:
             if resp.status != 200:
-                raise RuntimeError(f"omlx returned HTTP {resp.status}")
+                raise RuntimeError(f"{self.name} returned HTTP {resp.status}")
             raw = resp.read(self.MAX_RESPONSE_BYTES + 1)
         if len(raw) > self.MAX_RESPONSE_BYTES:
-            raise ValueError("omlx response exceeds byte limit")
+            raise ValueError(f"{self.name} response exceeds byte limit")
         try:
             data = json.loads(raw)
             choice = data["choices"][0]
             content = choice["message"]["content"]
             if choice.get("finish_reason") != "stop":
-                raise ValueError("omlx response did not finish normally")
+                raise ValueError(f"{self.name} response did not finish normally")
             if not isinstance(content, str) or not content.strip():
-                raise ValueError("omlx response content is missing or invalid")
+                raise ValueError(f"{self.name} response content is missing or invalid")
             return content
         except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
-            raise ValueError("omlx response is invalid") from exc
+            raise ValueError(f"{self.name} response is invalid") from exc
 
 
 class GitHubModelsBackend(LLMBackend):
@@ -237,8 +222,18 @@ BACKENDS = {
     "openai": OpenAIBackend,
     "codex": lambda model=None: CLIBackend("codex", model),
     "claude": lambda model=None: CLIBackend("claude", model),
-    "ollama": OllamaBackend,
-    "omlx": OMLXBackend,
+    # No URL override for Ollama: OLLAMA_HOST is a bind address and often not loopback.
+    "ollama": lambda model=None: LocalOpenAIBackend(
+        "ollama", model, default_url="http://127.0.0.1:11434/v1", default_model="llama3"
+    ),
+    "omlx": lambda model=None: LocalOpenAIBackend(
+        "omlx",
+        model,
+        default_url="http://127.0.0.1:8000/v1",
+        url_env="OMLX_BASE_URL",
+        key_env="OMLX_API_KEY",
+        extra_payload={"enable_thinking": False},
+    ),
     "github": GitHubModelsBackend,
 }
 
