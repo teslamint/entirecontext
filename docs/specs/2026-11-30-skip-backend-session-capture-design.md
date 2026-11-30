@@ -1,6 +1,6 @@
 ---
 title: Skip Capture of EC's Own LLM Backend Calls
-status: draft
+status: approved
 date: 2026-11-30
 schema: spec/v1
 ---
