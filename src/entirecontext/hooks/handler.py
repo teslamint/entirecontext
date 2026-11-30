@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from typing import Any
 
@@ -25,6 +26,12 @@ def handle_hook(hook_type: str | None = None, *, data: dict[str, Any] | None = N
 
     Returns exit code: 0=success, 2=block.
     """
+    from ..core.llm import BACKEND_CALL_ENV
+
+    # EC's own backend calls (claude -p, codex exec) run these hooks too; never capture them.
+    if os.environ.get(BACKEND_CALL_ENV):
+        return 0
+
     if data is None:
         data = read_stdin_json()
 

@@ -1,0 +1,166 @@
+"""EC's own LLM backend calls must not be captured as sessions.
+
+`CLIBackend` runs the Claude or Codex CLI, and those CLIs run EC's hooks. The
+backend marks its child environment, and every capture entry point skips a
+marked process.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+from pathlib import Path
+
+import pytest
+
+from entirecontext.core.llm import CLIBackend
+from entirecontext.db import get_db
+from entirecontext.hooks.codex_ingest import _save_state, ingest_codex_notify_event
+from entirecontext.hooks.handler import handle_hook
+
+MARKER = "EC_BACKEND_CALL"
+HOOK_TYPES = ["SessionStart", "UserPromptSubmit", "Stop", "PostToolUse", "SessionEnd", "PostCommit"]
+
+
+def _fake_cli(tmp_path: Path, *, exit_code: int = 0) -> Path:
+    env_file = tmp_path / "child-env.txt"
+    script = tmp_path / "bin" / "claude"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(
+        f'#!/bin/sh\nenv > "{env_file}"\nprintf \'%s\' \'{{"result": "ok"}}\'\nexit {exit_code}\n',
+        encoding="utf-8",
+    )
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    return env_file
+
+
+def test_cli_backend_marks_child_environment(tmp_path, monkeypatch):
+    monkeypatch.delenv(MARKER, raising=False)
+    env_file = _fake_cli(tmp_path)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+
+    assert CLIBackend("claude").complete("system", "user") == "ok"
+
+    assert f"{MARKER}=1" in env_file.read_text(encoding="utf-8").splitlines()
+    assert MARKER not in os.environ
+
+    failing = tmp_path / "failing"
+    failing_env = _fake_cli(failing, exit_code=1)
+    monkeypatch.setenv("PATH", f"{failing / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(RuntimeError):
+        CLIBackend("claude").complete("system", "user")
+    assert f"{MARKER}=1" in failing_env.read_text(encoding="utf-8").splitlines()
+
+
+def _row_counts(repo: Path) -> dict[str, int]:
+    conn = get_db(str(repo))
+    try:
+        tables = [
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+                " AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%'"
+            )
+        ]
+        return {table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in tables}  # noqa: S608
+    finally:
+        conn.close()
+
+
+def _payload(repo: Path) -> dict:
+    return {
+        "session_id": "s-backend-1",
+        "cwd": str(repo),
+        "source": "startup",
+        "prompt": "hello",
+        "tool_name": "Edit",
+        "tool_input": {"file_path": "a.py"},
+    }
+
+
+@pytest.fixture
+def quiet_workers(monkeypatch):
+    """Hooks may start background workers; record launches instead of spawning processes."""
+    launches: list[list[str]] = []
+
+    def _fake_launch(repo_path, cmd, pid_name="worker", *, cwd=None):
+        launches.append(cmd)
+        return 0
+
+    monkeypatch.setattr("entirecontext.core.async_worker.launch_worker", _fake_launch)
+    return launches
+
+
+@pytest.mark.parametrize("hook_type", HOOK_TYPES)
+def test_hooks_skip_capture_for_backend_call(ec_repo, isolated_global_config, quiet_workers, monkeypatch, hook_type):
+    before = _row_counts(ec_repo)
+    monkeypatch.setenv(MARKER, "1")
+
+    assert handle_hook(hook_type, data=_payload(ec_repo)) == 0
+
+    assert _row_counts(ec_repo) == before
+    assert quiet_workers == []
+
+
+def test_hooks_capture_without_backend_marker(ec_repo, isolated_global_config, quiet_workers, monkeypatch):
+    """Control: the same payload without the marker is captured."""
+    monkeypatch.delenv(MARKER, raising=False)
+
+    assert handle_hook("SessionStart", data=_payload(ec_repo)) == 0
+    assert handle_hook("UserPromptSubmit", data=_payload(ec_repo)) == 0
+
+    counts = _row_counts(ec_repo)
+    assert counts["sessions"] == 1
+    assert counts["turns"] == 1
+
+
+def _write_codex_rollout(codex_home: Path, *, session_id: str, cwd: str) -> None:
+    session_dir = codex_home / "sessions" / "2026" / "11" / "30"
+    session_dir.mkdir(parents=True, exist_ok=True)
+    records = [
+        {"timestamp": "2026-11-30T00:00:00Z", "type": "session_meta", "payload": {"id": session_id, "cwd": cwd}},
+        {
+            "timestamp": "2026-11-30T00:00:01Z",
+            "type": "response_item",
+            "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hello"}]},
+        },
+        {
+            "timestamp": "2026-11-30T00:00:02Z",
+            "type": "response_item",
+            "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "world"}]},
+        },
+    ]
+    path = session_dir / f"rollout-2026-11-30T00-00-00-{session_id}.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "unmarked-control"])
+def test_codex_notify_skips_ingest_but_forwards_upstream(ec_repo, tmp_path, monkeypatch, marked):
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.delenv("EC_CODEX_NOTIFY_RUNNING", raising=False)
+    upstream_log = tmp_path / "upstream.log"
+    _save_state(str(ec_repo), {"upstream_notify": ["sh", "-c", f'echo called >> "{upstream_log}"']})
+    codex_home = tmp_path / "codex-home"
+    session_id = "s-codex-backend"
+    _write_codex_rollout(codex_home, session_id=session_id, cwd=str(ec_repo))
+    if marked:
+        monkeypatch.setenv(MARKER, "1")
+    else:
+        monkeypatch.delenv(MARKER, raising=False)
+
+    ingest_codex_notify_event(
+        {"thread_id": session_id, "cwd": str(ec_repo), "codex_home": str(codex_home)},
+        payload_text="",
+    )
+
+    assert upstream_log.read_text(encoding="utf-8").splitlines() == ["called"]
+    counts = _row_counts(ec_repo)
+    if marked:
+        assert counts["sessions"] == 0
+        assert counts["turns"] == 0
+    else:
+        assert counts["sessions"] == 1
+        assert counts["turns"] == 1
