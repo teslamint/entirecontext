@@ -299,7 +299,7 @@ Carry-forward to v0.13.0:
 Theme: close the 91% file-link gap via retroactive git archaeology, push intervene past the 10% applied_context_rate threshold, and analyze experiment data.
 
 ### Intervene graduation
-- [ ] **applied_context_rate ≥ 10%** — current 0.4% (8/1,893 ended sessions with a retrieval selection; remeasured 2026-11-05 06:22 UTC with `get_dashboard_stats`). Closure needs genuine applications in 182 already-counted selection-bearing sessions if the denominator stays fixed, or 202 new selection-bearing sessions when each new session increases both numerator and denominator. No code change or synthetic historical backfill — dogfooding discipline only. This is the single tracked row for the Maturity 75 gate.
+- [ ] **applied_context_rate ≥ 10%** — current 0.4% (8/1,929 ended sessions with a retrieval selection; remeasured 2026-11-30 12:09 UTC). 1,752 of those 1,929 sessions are EC's own LLM backend calls (assessment, extraction, and intent-summary prompts), which can never apply context; without them the rate is 4.5% (8/177). Fix that capture defect first (v0.19.0 row) and remeasure; after it, closure needs genuine applications — dogfooding discipline, no synthetic backfill. This is the single tracked row for the Maturity 75 gate.
 - [x] **lesson_reuse_rate progress** — reached 21% (21/102 context applications) after recording past lessons that materially guided current work, up from the v0.13.0 baseline of 2% (1/40). The stated steady-upward-trend target is met; the 20% intervene threshold is also crossed.
 
 ### Experiment analysis
@@ -414,6 +414,18 @@ Maturity at release: 71 (`applied_context_rate` 0.4%, 8/2,094 ended sessions; `l
 - [x] **Check that each retained Spec test exists** — `scripts/validate_plan.py validate` now fails when a `retained` or `merged` Plan test has no matching definition under `tests/`. Replayed on the tree before #294, it reports the missing `test_two_pass_semantic_candidate_surfaces_on_next_prompt`. (#302)
 
 - [x] **Successor-chain resolution ignores `until`** — chain collapse now fetches the terminal successor with the same `since`/`until` filter as the candidates, and drops the chain when the terminal falls outside the window (`chain_terminal_out_of_window`). (#303)
+
+## v0.19.0 — Next Release (Planned)
+
+Target for the carry-forwards of the [v0.18.0 release retro](docs/retros/2026-11-30-v0180-release-retro.md).
+
+- [ ] **Stop capturing EC's own LLM backend sessions** — `CLIBackend.complete()` (`core/llm.py`) runs `claude -p` or `codex exec` in the repository, so the repository's own hooks capture each backend call as a session. Six prompts reach it: `ASSESS_RUBRIC` (`core/futures.py:17`), the four extraction prompts (`core/decision_extraction.py:522-559`), and the intent summary (`hooks/session_lifecycle.py:231`). On 2026-11-30 12:09 UTC, 1,886 of 2,702 sessions start with one of these prompts, and 1,752 of the 1,929 sessions in the `applied_context_rate` denominator do; 4 more in the denominator are backend calls from test fixtures. Done when: (1) `CLIBackend` passes an environment marker and hooks skip capture for it, as `EC_CODEX_NOTIFY_RUNNING` does in `hooks/codex_ingest.py`; (2) a migration marks existing rows by all six prompt prefixes plus the `\n\n---\n\n` separator from `core/llm.py:79`, with a test that it marks no session with more than one turn; (3) the dashboard excludes marked sessions; (4) on a copy of the 2026-11-30 database, the denominator falls from 1,929 to at most 181. Changing a published metric needs a decision record. _(capture correctness, P2)_
+
+- [ ] **Pin console width for CLI tests** — at `COLUMNS=40`, 35 tests in 15 files fail (2026-11-30), because they assert on Rich output that wraps. #290 (two files) and #299 (one file) each added a file-local fix, and the defect came back in #299's first CI run. Done when `tests/conftest.py` pins a wide console for `CliRunner` and `COLUMNS=40 uv run pytest -q` reports 0 failed. _(test reliability, P3)_
+
+- [ ] **`validate_plan.py` rejects `file.py::test` identifiers** — `_plan_test_exists` (`scripts/validate_plan.py:320`) looks for a `def` or `class` for every `::` part, so `test_x.py::test_y` reduces to `py` and fails even when the test exists. `TEST_ID_PATTERN` accepts the form. No current Spec uses it. Done when a path part limits the search to that file, with a test for each identifier form. _(edge-case, P3)_
+
+- [ ] **Run `validate_plan.py validate` automatically, and fix the Plan it rejects** — #302 made `validate` fail when a `retained` or `merged` Plan test does not exist, but no CI job or script runs it; only `AGENTS.md` step 4 asks for it. Run on all seven Plans that have a Spec Test Disposition table, it rejects `docs/plans/2026-09-06-repository-audit.md`: `test_semantic_target` was deleted in #267 (2026-09-26) and replaced by `test_semantic_target_cli`, `test_semantic_target_mcp`, and `test_semantic_target_cross_repo`. `docs/plans/2026-09-08-001-docs-project-decision-policy-plan.md` also fails, because its Specification's Testing section names no tests. Done when CI validates every governed Plan against its Specification, and every governed Plan passes or is explicitly exempted with a reason. _(process, P2)_
 
 ## v1.0 — Loop Completes Autonomously
 
