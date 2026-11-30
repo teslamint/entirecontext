@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -103,7 +104,8 @@ _LLM_JSON = json.dumps({"verdict": "neutral", "impact_summary": "s", "roadmap_al
 def _stage_and_capture_requests(ec_repo, monkeypatch) -> list[dict]:
     """Stage a real diff and replace the HTTP transport so no API is called.
 
-    Backend constructors and payload building stay real; only ``urlopen`` is faked.
+    Backend constructors and payload building stay real; only ``urlopen`` and the
+    local backends' opener are faked.
     """
     monkeypatch.chdir(ec_repo)
     monkeypatch.setenv("GITHUB_TOKEN", "test-token")
@@ -113,15 +115,15 @@ def _stage_and_capture_requests(ec_repo, monkeypatch) -> list[dict]:
 
     sent: list[dict] = []
 
-    def fake_urlopen(req):
+    def fake_urlopen(req, timeout=None):
         sent.append(json.loads(req.data))
-        if req.full_url.endswith("/api/chat"):
-            body = {"message": {"content": _LLM_JSON}}
-        else:
-            body = {"choices": [{"message": {"content": _LLM_JSON}}]}
-        return io.BytesIO(json.dumps(body).encode())
+        body = {"choices": [{"message": {"content": _LLM_JSON}, "finish_reason": "stop"}]}
+        response = io.BytesIO(json.dumps(body).encode())
+        response.status = 200
+        return response
 
     monkeypatch.setattr("entirecontext.core.llm.urlopen", fake_urlopen)
+    monkeypatch.setattr("entirecontext.core.llm.build_opener", lambda *_: SimpleNamespace(open=fake_urlopen))
     return sent
 
 

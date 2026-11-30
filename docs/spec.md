@@ -307,7 +307,14 @@ The `model_name` column stores the resolved value. This value is empty when the 
 | `codex` | CLI subprocess | Ignored; the CLI uses its own model | — |
 | `claude` | CLI subprocess | Ignored; the CLI uses its own model | — |
 
-For `ec futures assess`, pass `--backend omlx --model MODEL_ID`. This command ignores `futures.default_backend` and defaults to `openai`. For background and backlog enrichment, set both `futures.default_backend = "omlx"` and `futures.default_model = "MODEL_ID"`. `OMLX_BASE_URL` defaults to `http://127.0.0.1:8000/v1`. It accepts only numeric loopback HTTP, an explicit port, and the exact `/v1` path. The backend sends no proxy requests or redirects. It never reads cloud API credentials. Existing defaults do not change.
+`ollama` and `omlx` share one local backend. Both send requests to an OpenAI-compatible `/v1/chat/completions` endpoint on this machine. They differ only in their defaults:
+
+- `ollama` sends requests to `http://127.0.0.1:11434/v1`. It has no address override.
+- `omlx` sends requests to `OMLX_BASE_URL`, which defaults to `http://127.0.0.1:8000/v1`. It sends `OMLX_API_KEY` as a bearer token when set, and it turns off model thinking.
+
+Both backends accept only numeric loopback HTTP, an explicit port, and the exact `/v1` path. They send no proxy requests and follow no redirects. They never read cloud API credentials. Each call times out after 120 seconds, and a response larger than 1 MiB is rejected. Batch enrichment sends a strict JSON schema for the response. Other callers get plain text.
+
+For `ec futures assess`, pass `--backend ollama` or `--backend omlx --model MODEL_ID`. This command ignores `futures.default_backend` and defaults to `openai`. For background and backlog enrichment, set `futures.default_backend`, and for `omlx` also set `futures.default_model`. Existing defaults do not change.
 
 ## 7.2 MCP exposure `[Implemented]`
 

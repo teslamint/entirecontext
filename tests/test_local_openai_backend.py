@@ -1,4 +1,4 @@
-"""Offline transport contract for the opt-in oMLX backend."""
+"""Offline transport contract for the local OpenAI-compatible backends (ollama, omlx)."""
 
 import io
 import json
@@ -52,6 +52,39 @@ def test_request_and_registration(monkeypatch):
     assert handlers[1].redirect_request(None, None, None, None, None, None) is None
 
 
+def _capture(seen):
+    class Opener:
+        def open(self, request, timeout):
+            seen.update(url=request.full_url, payload=json.loads(request.data))
+            return Response(b'{"choices":[{"message":{"content":"[]"},"finish_reason":"stop"}]}')
+
+    return Opener()
+
+
+def test_ollama_uses_openai_endpoint_with_same_guards(monkeypatch):
+    monkeypatch.setenv("OMLX_BASE_URL", "http://127.0.0.1:9999/v1")  # must not leak into the ollama preset
+    monkeypatch.setenv("OMLX_API_KEY", "omlx-secret")
+    seen = {}
+    with patch("entirecontext.core.llm.build_opener", return_value=_capture(seen)) as build:
+        assert get_backend("ollama").complete("system", "user") == "[]"
+    assert seen["url"] == "http://127.0.0.1:11434/v1/chat/completions"
+    assert seen["payload"]["model"] == "llama3"
+    assert "enable_thinking" not in seen["payload"]
+    assert "omlx-secret" not in str(seen)
+    handlers = build.call_args.args
+    assert handlers[0].proxies == {}
+    assert handlers[1].redirect_request(None, None, None, None, None, None) is None
+
+
+@pytest.mark.parametrize("name", ["ollama", "omlx"])
+def test_plain_call_sends_no_response_format(name):
+    """Callers without a schema (summaries, decision extraction) need plain text or a JSON array back."""
+    seen = {}
+    with patch("entirecontext.core.llm.build_opener", return_value=_capture(seen)):
+        get_backend(name, "model").complete("s", "u")
+    assert "response_format" not in seen["payload"]
+
+
 @pytest.mark.parametrize(
     "url",
     [
@@ -92,18 +125,20 @@ def test_ipv6_loopback_and_no_key(monkeypatch):
     assert "Authorization" not in seen["headers"]
 
 
-def test_http_failure_has_no_fallback():
+@pytest.mark.parametrize("name", ["ollama", "omlx"])
+def test_http_failure_has_no_fallback(name):
     class Opener:
         def open(self, request, timeout):
             raise OSError("loopback unavailable")
 
-    backend = get_backend("omlx", "model")
+    backend = get_backend(name, "model")
     with patch("entirecontext.core.llm.build_opener", return_value=Opener()) as build:
         with pytest.raises(OSError, match="loopback unavailable"):
             backend.complete("s", "u")
     assert build.call_count == 1
 
 
+@pytest.mark.parametrize("name", ["ollama", "omlx"])
 @pytest.mark.parametrize(
     "body",
     [
@@ -114,18 +149,19 @@ def test_http_failure_has_no_fallback():
         b"x" * (1024 * 1024 + 1),
     ],
 )
-def test_rejects_bad_response(monkeypatch, body):
+def test_rejects_bad_response(name, body):
     class Opener:
         def open(self, request, timeout):
             return Response(body)
 
-    backend = get_backend("omlx", "model")
+    backend = get_backend(name, "model")
     with patch("entirecontext.core.llm.build_opener", return_value=Opener()):
         with pytest.raises((ValueError, RuntimeError)):
             backend.complete("s", "u")
 
 
-def test_batch_sets_schema_and_saves_results_by_slot(ec_repo, ec_db, monkeypatch):
+@pytest.mark.parametrize("name", ["ollama", "omlx"])
+def test_batch_sets_schema_and_saves_results_by_slot(ec_repo, ec_db, monkeypatch, name):
     from entirecontext.core.auto_assess import enrich_assessment_batch, get_enrichment_candidates
     from tests.test_e2e_enrich_backlog import _rows
 
@@ -157,7 +193,7 @@ def test_batch_sets_schema_and_saves_results_by_slot(ec_repo, ec_db, monkeypatch
             )
 
     monkeypatch.delenv("OMLX_BASE_URL", raising=False)
-    config = {"futures": {"default_backend": "omlx", "default_model": "test-model"}}
+    config = {"futures": {"default_backend": name, "default_model": "test-model"}}
     with patch("entirecontext.core.llm.build_opener", return_value=Opener()):
         assert enrich_assessment_batch(ec_db, candidates, str(ec_repo), config, workspace_root=str(ec_repo)) == {
             candidate["id"] for candidate in candidates

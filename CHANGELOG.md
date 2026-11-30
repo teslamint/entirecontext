@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The plain `uv run pytest -q` gate passes on macOS again: two CLI tests no longer fail when Rich wraps the long default temporary path. (#290)
 - Archaeology now resolves exact file paths from Git C-style quoted patch paths, including escaped quotes, backslashes, control characters, and octal UTF-8 bytes. (#291)
 
+### Changed
+
+- The `ollama` and `omlx` backends now share one local OpenAI-compatible backend. `ollama` sends requests to `http://127.0.0.1:11434/v1/chat/completions` instead of `http://localhost:11434/api/chat`. It now has the same limits as `omlx`: numeric loopback only, no proxies or redirects, a 120-second timeout, and a 1 MiB response cap. Batch enrichment sends a strict JSON schema to both backends. (#301)
+
 ### Documented
 
 - `ROADMAP.md` states why five items stay open after the 2026-11-05 roadmap pass, with remeasured `applied_context_rate` and archaeology counts. (#292)
