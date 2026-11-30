@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-11-30
+
+Batched and local-model enrichment, an opt-in semantic signal for prompt-time decision injection, and Plan-validation and decision-ranking fixes. Dogfooding maturity at release: 71/100 (`applied_context_rate` 0.4%, `lesson_reuse_rate` 21%).
+
 ### Added
 
 - Opt-in semantic signal for prompt-time decision injection (`[decisions.semantic] enabled = false` by default). When enabled, a background worker scores decisions against each prompt, and the next prompt in the session uses those scores to add and boost decisions. Requires the `semantic` extra; any failure falls back to the existing ranking. An offline benchmark script (`scripts/experiments/semantic_ranking_benchmark.py`) measures the effect. (#293)
