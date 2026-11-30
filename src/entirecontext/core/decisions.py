@@ -1454,14 +1454,16 @@ def rank_related_decisions(
     placeholders = ",".join("?" for _ in id_list)
     fetch_sql = f"SELECT * FROM decisions WHERE id IN ({placeholders})"  # noqa: S608
     fetch_params: list[Any] = list(id_list)
+    temporal_conditions: list[str] = []
+    temporal_params: list[Any] = []
     if since or until:
         from .tql import TQLContext, apply_temporal_filters
 
-        temporal_conditions: list[str] = []
         tql = TQLContext(since=since, until=until, until_exclusive=until_exclusive)
-        apply_temporal_filters(temporal_conditions, fetch_params, tql, "created_at")
-        for cond in temporal_conditions:
-            fetch_sql += f" AND {cond}"
+        apply_temporal_filters(temporal_conditions, temporal_params, tql, "created_at")
+    temporal_sql = "".join(f" AND {cond}" for cond in temporal_conditions)
+    fetch_sql += temporal_sql
+    fetch_params += temporal_params
     decisions_raw = [dict(r) for r in conn.execute(fetch_sql, fetch_params).fetchall()]
     if not decisions_raw:
         return ([], filter_stats) if _return_stats else []
@@ -1503,11 +1505,16 @@ def rank_related_decisions(
             if terminal_status == "stale" and not include_stale:
                 _bump_stat("chain_terminal_stale")
                 continue
-            # Fetch the terminal if not already in our candidate set
+            # Fetch the terminal if not already in our candidate set. It must pass the
+            # same since/until window as the candidates, or the chain drops.
             if terminal_id not in decisions_by_id:
-                row = conn.execute("SELECT * FROM decisions WHERE id = ?", (terminal_id,)).fetchone()
+                row = conn.execute(
+                    f"SELECT * FROM decisions WHERE id = ?{temporal_sql}",  # noqa: S608
+                    [terminal_id, *temporal_params],
+                ).fetchone()
                 if row is None:
-                    _bump_stat("chain_terminal_missing")
+                    exists = conn.execute("SELECT 1 FROM decisions WHERE id = ?", (terminal_id,)).fetchone()
+                    _bump_stat("chain_terminal_out_of_window" if exists else "chain_terminal_missing")
                     continue
                 decisions_by_id[terminal_id] = dict(row)
             kept_ids.add(terminal_id)
