@@ -252,6 +252,13 @@ def ingest_codex_notify_event(payload: dict[str, Any], *, payload_text: str = ""
     state_root = workspace_root if _is_repo_enabled(workspace_root) else repo_path
     _run_upstream_notify(state_root, payload_text)
 
+    from ..core.llm import is_backend_call
+
+    # Forward first so other notify consumers still see the event, then skip
+    # capture for EC's own `codex exec` backend calls.
+    if is_backend_call():
+        return
+
     if not _is_repo_enabled(state_root):
         return
 

@@ -62,6 +62,18 @@ class OpenAIBackend(LLMBackend):
         return data["choices"][0]["message"]["content"]
 
 
+# Set in every CLI backend child process. EC's own hooks run inside that child
+# (the Claude and Codex CLIs run repository hooks), and they skip capture when
+# this variable is set, so an assessment or extraction call is never recorded
+# as a session.
+BACKEND_CALL_ENV = "EC_BACKEND_CALL"
+
+
+def is_backend_call() -> bool:
+    """True inside a ``CLIBackend`` child. Such a process owns no session and must attach nothing to one."""
+    return bool(os.environ.get(BACKEND_CALL_ENV))
+
+
 class CLIBackend(LLMBackend):
     """CLI subprocess backend for codex, claude, etc."""
 
@@ -86,7 +98,15 @@ class CLIBackend(LLMBackend):
 
         stdin_input = prompt if self.command == "codex" else None
         cwd_options = {"cwd": self.cwd} if self.cwd is not None else {}
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, input=stdin_input, **cwd_options)
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            input=stdin_input,
+            env={**os.environ, BACKEND_CALL_ENV: "1"},
+            **cwd_options,
+        )
         if result.returncode != 0:
             raise RuntimeError(f"{self.command} failed (exit {result.returncode}): {result.stderr}")
 

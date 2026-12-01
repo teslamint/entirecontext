@@ -56,8 +56,9 @@ def _render_dashboard(stats: dict) -> None:
     # Sessions
     # ------------------------------------------------------------------
     s = stats["sessions"]
+    excluded = f"  excluded backend calls: {s['excluded_backend_calls']}" if s.get("excluded_backend_calls") else ""
     console.print(
-        f"\n[bold]Sessions[/bold] — {s['total']} total  active: {s['active']}  ended: {s['ended']}{since_label}"
+        f"\n[bold]Sessions[/bold] — {s['total']} total  active: {s['active']}  ended: {s['ended']}{excluded}{since_label}"
     )
 
     if s["recent"]:
