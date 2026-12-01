@@ -24,6 +24,7 @@ SHELL_LANGUAGES = {"bash", "sh", "shell"}
 CHECK_ID_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 REASON_PATTERN = re.compile(r"reason=[a-z0-9]+(?:-[a-z0-9]+)*")
 TEST_ID_PATTERN = re.compile(r"`([A-Za-z_][A-Za-z0-9_.-]*(?:::[A-Za-z_][A-Za-z0-9_.-]*)*)`")
+PLAN_LIFECYCLE_FIELD_PATTERN = re.compile(r"(?:status|completed_by|superseded_by|body_seal):(?:[ \t].*)?")
 FENCE_PATTERN = re.compile(r"^(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
 INLINE_CODE_PATTERN = re.compile(
     r"(?<!`)(?P<ticks>`+)(?!`)(?P<code>.*?)(?<!`)(?P=ticks)(?!`)",
@@ -121,6 +122,22 @@ def _sha256(text: str) -> str:
 
 def _sha256_output(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()
+
+
+def _plan_sha256(plan_text: str) -> str:
+    """Hash the Plan without its lifecycle fields, which change after approval by design.
+
+    The plan/v1 schema lets `status`, `completed_by`, `superseded_by`, and `body_seal` change
+    after approval. Only those lines of a leading frontmatter block are left out.
+    """
+    if plan_text.startswith("---\n"):
+        end = plan_text.find("\n---\n", 3)
+        if end != -1:
+            frontmatter = [
+                line for line in plan_text[4:end].split("\n") if PLAN_LIFECYCLE_FIELD_PATTERN.fullmatch(line) is None
+            ]
+            plan_text = "---\n" + "\n".join(frontmatter) + plan_text[end:]
+    return _sha256(plan_text)
 
 
 def _read_utf8_lf(path: Path, label: str) -> str:
@@ -566,7 +583,7 @@ def _evidence_payload(contract: Contract, check: PlanCheck, status: int, output:
         "actual_status": status,
         "output": output,
         "recorded_at": datetime.now(timezone.utc).isoformat(),
-        "plan_sha256": _sha256(contract.plan_text),
+        "plan_sha256": _plan_sha256(contract.plan_text),
         "spec_sha256": _sha256(contract.spec_text),
         "command_sha256": _sha256(check.command),
         "output_sha256": _sha256_output(output),
@@ -798,7 +815,7 @@ def _validate_evidence(contract: Contract, check: PlanCheck) -> None:
     output = _require_string(payload, "output", check.check_id)
     if _require_string(payload, "output_sha256", check.check_id) != _sha256_output(output):
         raise ContractError(f"output hash mismatch for {check.check_id}")
-    if _require_string(payload, "plan_sha256", check.check_id) != _sha256(contract.plan_text):
+    if _require_string(payload, "plan_sha256", check.check_id) != _plan_sha256(contract.plan_text):
         raise ContractError(f"Plan hash mismatch for {check.check_id}")
     if _require_string(payload, "spec_sha256", check.check_id) != _sha256(contract.spec_text):
         raise ContractError(f"Specification hash mismatch for {check.check_id}")
