@@ -318,12 +318,17 @@ def _plan_dispositions(plan_text: str, spec_tests: list[str]) -> tuple[str, ...]
 
 
 def _plan_test_exists(root: Path, test_id: str) -> bool:
-    """Find each `Class::test` part as a def or class in a Python file under tests/."""
-    names = [part.rsplit(".", 1)[-1] for part in test_id.split("::")]
+    """Find each `Class::test` part as a def or class in a Python file under tests/.
+
+    A leading `file.py` part limits the search to files with that name.
+    """
+    parts = test_id.split("::")
+    file_name = parts.pop(0) if len(parts) > 1 and parts[0].endswith(".py") else None
+    names = [part.rsplit(".", 1)[-1] for part in parts]
     patterns = [
         re.compile(rf"^[ \t]*(?:async[ \t]+def|def|class)[ \t]+{re.escape(name)}\b", re.MULTILINE) for name in names
     ]
-    for file in sorted((root / "tests").rglob("*.py")):
+    for file in sorted((root / "tests").rglob(file_name or "*.py")):
         text = file.read_text(encoding="utf-8", errors="replace")
         if all(pattern.search(text) for pattern in patterns):
             return True

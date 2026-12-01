@@ -154,6 +154,43 @@ def test_validate_rejects_merged_test_missing_from_tests(tmp_path: Path) -> None
     assert "Plan test not found under tests/: TestSample::test_gone" in result.stderr
 
 
+def test_validate_accepts_each_plan_test_identifier_form(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir(parents=True)
+    (tmp_path / "tests/test_classes.py").write_text(
+        "class TestSample:\n    def test_method(self):\n        pass\n", encoding="utf-8"
+    )
+    for test_id in (
+        "test_combined",
+        "TestSample::test_method",
+        "test_sample.py::test_combined",
+        "test_classes.py::TestSample::test_method",
+    ):
+        plan, spec, _ = _contract(
+            tmp_path,
+            disposition_row=f"| `test_behavior` | merged | `{test_id}` | Folded in. |",
+        )
+        assert _run(tmp_path, "record", plan, spec).returncode == 0
+
+        result = _run(tmp_path, "validate", plan, spec)
+
+        assert result.returncode == 0, f"{test_id}: {result.stderr}"
+
+
+def test_validate_limits_file_qualified_plan_test_to_that_file(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir(parents=True)
+    (tmp_path / "tests/test_other.py").write_text("def test_elsewhere():\n    pass\n", encoding="utf-8")
+    plan, spec, _ = _contract(
+        tmp_path,
+        disposition_row="| `test_behavior` | merged | `test_sample.py::test_elsewhere` | Folded in. |",
+    )
+    assert _run(tmp_path, "record", plan, spec).returncode == 0
+
+    result = _run(tmp_path, "validate", plan, spec)
+
+    assert result.returncode != 0
+    assert "Plan test not found under tests/: test_sample.py::test_elsewhere" in result.stderr
+
+
 def test_validate_ignores_headings_inside_testing_fences(tmp_path: Path) -> None:
     plan, spec, _ = _contract(tmp_path)
     spec.write_text(
