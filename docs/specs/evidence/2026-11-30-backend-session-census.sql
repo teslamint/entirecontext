@@ -9,12 +9,13 @@ CREATE TEMP TABLE marked AS
 SELECT s.id FROM sessions s JOIN turns t ON t.session_id = s.id AND t.turn_number = 1
 WHERE NOT EXISTS (SELECT 1 FROM turns t2 WHERE t2.session_id = s.id AND t2.turn_number > 1)
   AND instr(t.user_message, char(10) || char(10) || '---' || char(10) || char(10)) > 0
-  AND (t.user_message LIKE 'You are a futures analyst grounded in Kent Beck%'
-    OR t.user_message LIKE 'You are reviewing a coding session for architectural%'
-    OR t.user_message LIKE 'You are reviewing a checkpoint''s code change summary%'
-    OR t.user_message LIKE 'You are reviewing an assessment of a code change%'
-    OR t.user_message LIKE 'You are reviewing a git commit patch for architectural%'
-    OR t.user_message LIKE 'Summarize the user''s intent and goals from this coding session%');
+  -- Case-sensitive prefix test, as in migration v22; SQLite LIKE ignores ASCII case.
+  AND (instr(t.user_message, 'You are a futures analyst grounded in Kent Beck') = 1
+    OR instr(t.user_message, 'You are reviewing a coding session for architectural') = 1
+    OR instr(t.user_message, 'You are reviewing a checkpoint''s code change summary') = 1
+    OR instr(t.user_message, 'You are reviewing an assessment of a code change') = 1
+    OR instr(t.user_message, 'You are reviewing a git commit patch for architectural') = 1
+    OR instr(t.user_message, 'Summarize the user''s intent and goals from this coding session') = 1);
 
 -- Broad prefixes, no separator and no turn-count condition: the recall ceiling.
 CREATE TEMP TABLE broad AS

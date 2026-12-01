@@ -5,7 +5,6 @@ Copies the database to a temporary file; the source is never written.
 Prints counts and timings only.
 """
 
-import re
 import shutil
 import sqlite3
 import sys
@@ -13,8 +12,18 @@ import tempfile
 import time
 from pathlib import Path
 
-census = Path(__file__).with_name("2026-11-30-backend-session-census.sql").read_text()
-marked_select = re.search(r"CREATE TEMP TABLE marked AS\n(.*?);\n", census, re.S).group(1)
+from entirecontext.db.migrations.v022 import _SEPARATOR, BACKEND_PROMPT_PREFIXES
+
+# The marking predicate of migration v22 (it selects the same sessions as the census
+# `marked` table). Built from constants; every value is a bound parameter.
+MARKED_SELECT = (
+    "SELECT t.session_id FROM turns t WHERE t.turn_number = 1"
+    " AND NOT EXISTS (SELECT 1 FROM turns t2 WHERE t2.session_id = t.session_id AND t2.turn_number > 1)"
+    " AND instr(t.user_message, ?) > 0 AND ("
+    + " OR ".join("instr(t.user_message, ?) = 1" for _ in BACKEND_PROMPT_PREFIXES)
+    + ")"
+)
+MARKED_PARAMS = (_SEPARATOR, *BACKEND_PROMPT_PREFIXES)
 
 DENOMINATOR = (
     "SELECT COUNT(DISTINCT rs.session_id) FROM retrieval_selections rs"
@@ -22,10 +31,10 @@ DENOMINATOR = (
 )
 
 
-def timed(conn, sql, runs=10):
+def timed(conn, sql, params=(), runs=10):
     start = time.perf_counter()
     for _ in range(runs):
-        value = conn.execute(sql).fetchone()[0]
+        value = conn.execute(sql, params).fetchone()[0]
     return value, (time.perf_counter() - start) / runs * 1000
 
 
@@ -45,16 +54,20 @@ with tempfile.TemporaryDirectory() as tmp:
             "SELECT COUNT(*) FROM sessions WHERE metadata IS NOT NULL AND NOT json_valid(metadata)"
         ).fetchone()[0],
     )
-    value, ms = timed(conn, f"SELECT COUNT(*) FROM ({marked_select})", runs=5)
+    value, ms = timed(conn, f"SELECT COUNT(*) FROM ({MARKED_SELECT})", MARKED_PARAMS, runs=5)
     print(f"predicate scan rows={value} ms={ms:.1f}")
-    conn.execute("ALTER TABLE sessions ADD COLUMN backend_call INTEGER NOT NULL DEFAULT 0")
+    # A v22 database already has the column; reset it so the marking step is measured.
+    if "backend_call" not in {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}:
+        conn.execute("ALTER TABLE sessions ADD COLUMN backend_call INTEGER NOT NULL DEFAULT 0")
+    conn.execute("UPDATE sessions SET backend_call = 0")
     start = time.perf_counter()
-    conn.execute(f"UPDATE sessions SET backend_call = 1 WHERE id IN ({marked_select})")
+    conn.execute(f"UPDATE sessions SET backend_call = 1 WHERE id IN ({MARKED_SELECT})", MARKED_PARAMS)
     print(f"one-time column mark ms={(time.perf_counter() - start) * 1000:.1f}")
     start = time.perf_counter()
     conn.execute(
         "UPDATE sessions SET metadata = json_set(COALESCE(metadata, '{}'), '$.backend_call', 1)"
-        f" WHERE id IN ({marked_select})"
+        f" WHERE id IN ({MARKED_SELECT})",
+        MARKED_PARAMS,
     )
     print(f"one-time json mark ms={(time.perf_counter() - start) * 1000:.1f}")
     for label, sql in [
