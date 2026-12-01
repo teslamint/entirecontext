@@ -5,9 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -15,6 +18,14 @@ SCRIPT = REPO_ROOT / "scripts" / "validate_plan.py"
 PLAN_RELATIVE = Path("docs/superpowers/plans/sample-plan.md")
 PLAN_OWNER = f"{PLAN_RELATIVE.stem}-{hashlib.sha256(PLAN_RELATIVE.as_posix().encode()).hexdigest()[:12]}"
 EVIDENCE = Path("docs/plans/evidence") / PLAN_OWNER / "check.json"
+GOVERNED_PLAN_DIRS = ("docs/plans", "docs/superpowers/plans")
+# A governed Plan that cannot pass validate, with the reason.
+EXEMPT_PLANS = {
+    "docs/plans/2026-09-08-001-docs-project-decision-policy-plan.md": (
+        "Docs-only Plan: its Specification names checks T1-T4, not test identifiers."
+    ),
+}
+SPEC_REFERENCE = re.compile(r"(?:docs/|\.\./)specs/[A-Za-z0-9_.-]+\.md")
 
 
 def _run(checkout: Path, operation: str, plan: Path, spec: Path) -> subprocess.CompletedProcess[str]:
@@ -672,3 +683,36 @@ def test_validate_rejects_status_mismatch(tmp_path: Path) -> None:
     hidden_failure = _run(tmp_path, "validate", plan, spec)
     assert hidden_failure.returncode != 0
     assert "record hash mismatch for check" in hidden_failure.stderr
+
+
+def _governed_plans() -> list[str]:
+    """Every Plan with a Spec Test Disposition table, so new Plans are checked without registration."""
+    return sorted(
+        path.relative_to(REPO_ROOT).as_posix()
+        for directory in GOVERNED_PLAN_DIRS
+        for path in (REPO_ROOT / directory).glob("*.md")
+        if re.search(r"^## Spec Test Disposition$", path.read_text(encoding="utf-8"), re.MULTILINE)
+    )
+
+
+def _governing_spec(plan: Path) -> Path:
+    header = plan.read_text(encoding="utf-8").split("\n## ", 1)[0]
+    specs = {
+        (REPO_ROOT if reference.startswith("docs/") else plan.parent).joinpath(reference).resolve()
+        for reference in SPEC_REFERENCE.findall(header)
+    }
+    assert len(specs) == 1, f"{plan}: the header must name exactly one Specification, found {sorted(specs)}"
+    return specs.pop()
+
+
+@pytest.mark.parametrize("plan_relative", [plan for plan in _governed_plans() if plan not in EXEMPT_PLANS])
+def test_governed_plan_satisfies_its_contract(plan_relative: str) -> None:
+    plan = REPO_ROOT / plan_relative
+
+    result = _run(REPO_ROOT, "validate", plan, _governing_spec(plan))
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_plan_exemptions_name_governed_plans() -> None:
+    assert set(EXEMPT_PLANS) <= set(_governed_plans())
