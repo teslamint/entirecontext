@@ -55,8 +55,9 @@ def test_cli_backend_marks_child_environment(tmp_path, monkeypatch):
     failing = tmp_path / "failing"
     failing_env = _fake_cli(failing, exit_code=1)
     monkeypatch.setenv("PATH", f"{failing / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    backend = CLIBackend("claude")
     with pytest.raises(RuntimeError):
-        CLIBackend("claude").complete("system", "user")
+        backend.complete("system", "user")
     assert f"{MARKER}=1" in failing_env.read_text(encoding="utf-8").splitlines()
 
 

@@ -59,13 +59,14 @@ def get_dashboard_stats(
     """
     since_params: list = [since] if since is not None else []
     since_clause_ca = " WHERE created_at >= ?" if since is not None else ""
+    and_created_since = " AND created_at >= ?" if since is not None else ""
     # EC's own LLM backend calls (schema v22 `backend_call`) are not sessions; every
     # session-derived count below excludes them. Rows without a session stay counted.
     real_session = "s.backend_call = 0"
     not_backend_session = "(session_id IS NULL OR session_id NOT IN (SELECT id FROM sessions WHERE backend_call = 1))"
     sessions_where = " WHERE backend_call = 0" + (" AND started_at >= ?" if since is not None else "")
     turns_since_clause = f" WHERE {real_session}" + (" AND s.started_at >= ?" if since is not None else "")
-    session_keyed_where = f" WHERE {not_backend_session}" + (" AND created_at >= ?" if since is not None else "")
+    session_keyed_where = f" WHERE {not_backend_session}" + and_created_since
 
     # ------------------------------------------------------------------
     # Sessions
@@ -158,8 +159,7 @@ def get_dashboard_stats(
 
     anchored_assessment_count = (
         conn.execute(
-            "SELECT COUNT(*) AS total FROM assessments WHERE checkpoint_id IS NOT NULL"
-            + (" AND created_at >= ?" if since is not None else ""),
+            "SELECT COUNT(*) AS total FROM assessments WHERE checkpoint_id IS NOT NULL" + and_created_since,
             since_params,
         ).fetchone()["total"]
         or 0
@@ -169,7 +169,7 @@ def get_dashboard_stats(
     enriched_count = (
         conn.execute(
             "SELECT COUNT(*) AS total FROM assessments WHERE model_name IS NOT NULL AND model_name != 'rule-based'"
-            + (" AND created_at >= ?" if since is not None else ""),
+            + and_created_since,
             since_params,
         ).fetchone()["total"]
         or 0
