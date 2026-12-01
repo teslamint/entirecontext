@@ -1326,7 +1326,6 @@ class TestInitInstallsIntegrations:
     ):
         mock_git_root.return_value = str(git_repo)
         monkeypatch.setenv("HOME", str(tmp_path / "fakehome"))
-        monkeypatch.setenv("COLUMNS", "200")
         mock_install.side_effect = OSError("boom")
 
         result = runner.invoke(app, ["init"])
@@ -1342,7 +1341,6 @@ class TestInitInstallsIntegrations:
     ):
         mock_git_root.return_value = str(git_repo)
         monkeypatch.setenv("HOME", str(tmp_path / "fakehome"))
-        monkeypatch.setenv("COLUMNS", "200")
         mock_install.side_effect = OSError("boom")
 
         result = runner.invoke(app, ["init", "--agent", "codex"])
@@ -1356,7 +1354,6 @@ class TestInitInstallsIntegrations:
     ):
         mock_git_root.return_value = str(git_repo)
         monkeypatch.setenv("HOME", str(tmp_path / "fakehome"))
-        monkeypatch.setenv("COLUMNS", "200")
         mock_install.side_effect = OSError("boom")
 
         result = runner.invoke(app, ["init", "--no-git-hooks"])

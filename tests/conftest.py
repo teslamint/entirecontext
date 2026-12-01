@@ -42,6 +42,19 @@ def hermetic_git_config(monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
 
 
+def pytest_configure(config):
+    """Give every Rich console a fixed, wide terminal before any CLI module loads.
+
+    The CLI modules create their consoles at import time, and a Console reads
+    ``COLUMNS`` once, in its constructor. The runner's terminal width therefore
+    decided where Rich wrapped output, so phrase assertions passed or failed by
+    machine. Setting the variable per test is too late. ``LINES`` is set too,
+    because Rich returns 80 columns on a dumb terminal unless both are set.
+    """
+    os.environ["COLUMNS"] = "200"
+    os.environ["LINES"] = "50"
+
+
 @pytest.fixture(autouse=True)
 def reset_mcp_runtime_cache(monkeypatch):
     """Reset the module-level repo-path caches in mcp.runtime and core.repo_roots between tests."""
