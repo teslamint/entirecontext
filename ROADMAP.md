@@ -427,6 +427,10 @@ Target for the carry-forwards of the [v0.18.0 release retro](docs/retros/2026-11
 
 - [ ] **Run `validate_plan.py validate` automatically, and fix the Plan it rejects** — #302 made `validate` fail when a `retained` or `merged` Plan test does not exist, but no CI job or script runs it; only `AGENTS.md` step 4 asks for it. Run on all seven Plans that have a Spec Test Disposition table, it rejects `docs/plans/2026-09-06-repository-audit.md`: `test_semantic_target` was deleted in #267 (2026-09-26) and replaced by `test_semantic_target_cli`, `test_semantic_target_mcp`, and `test_semantic_target_cross_repo`. `docs/plans/2026-09-08-001-docs-project-decision-policy-plan.md` also fails, because its Specification's Testing section names no tests. Done when CI validates every governed Plan against its Specification, and every governed Plan passes or is explicitly exempted with a reason. _(process, P2)_
 
+- [ ] **Plans with `plan-check` evidence cannot reach `status: done`** — the evidence hashes the whole Plan text, so the retro's frontmatter flip of `docs/plans/2026-11-30-001-fix-skip-backend-session-capture-plan.md` fails `validate_plan.py validate` with `Plan hash mismatch`. The check cannot be re-recorded, because it asserts the pre-implementation state. Done when the Plan hash excludes the `status` and `completed_by` frontmatter fields, with a test, and that Plan is `done`. From the [backend-call capture retro](docs/retros/2026-12-01-skip-backend-session-capture-retro.md). _(process, P3)_
+
+- [ ] **`ec doctor` checks the Codex MCP `env_vars` entry** — Codex passes `EC_BACKEND_CALL` to the `entirecontext` MCP server only when `[mcp_servers.entirecontext]` in `~/.codex/config.toml` lists it in `env_vars` (#306). EC does not write or check that entry. Done when `ec doctor` warns when a Codex `entirecontext` entry lacks it, with a test. From the [backend-call capture retro](docs/retros/2026-12-01-skip-backend-session-capture-retro.md). _(edge-case, P3)_
+
 ## v1.0 — Loop Completes Autonomously
 
 Qualitative gate: the `capture→distill→retrieve→intervene→outcome` loop completes without human intervention and is repeatably observable across sessions.
