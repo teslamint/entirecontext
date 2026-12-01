@@ -2,7 +2,8 @@
 schema: plan/v1
 title: Skip Capture of EC's Own LLM Backend Calls
 type: fix
-status: approved
+status: done
+completed_by: 11932f40e41a18dd47438b71e47d6f97c1225cfa
 date: 2026-11-30
 execution: code
 origin: docs/specs/2026-11-30-skip-backend-session-capture-design.md
