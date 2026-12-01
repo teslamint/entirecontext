@@ -188,6 +188,17 @@ Package health and MCP activation are separate checks. A successful `ec --help` 
 
 EC's own backend calls are not captured. `CLIBackend` runs the Claude CLI or the Codex CLI with `EC_BACKEND_CALL=1` in the child process environment. These CLIs run the repository hooks. When `EC_BACKEND_CALL` is set, `ec hook handle` exits with code 0 and writes nothing. `ec hook codex-notify` forwards the event to the upstream notify command and then skips ingestion. The child owns no session. A search event, selection, context application, or decision outcome that it records through the CLI or an MCP tool is stored with no session. This applies even when the call passes a session ID or uses a selection from a user session. `ec checkpoint create` and `ec event link` exit with code 1 in the child. Do not set `EC_BACKEND_CALL` in a user shell, because it turns off capture there.
 
+The MCP part of this rule holds only when the EC MCP server process receives `EC_BACKEND_CALL`. The Claude CLI passes its environment to the MCP servers it starts. The Codex CLI passes only a fixed set of variables, plus the names in `env_vars`. A user who registers the EC MCP server in Codex must add `EC_BACKEND_CALL` to that entry in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.entirecontext]
+command = "ec"
+args = ["mcp", "serve"]
+env_vars = ["EC_BACKEND_CALL"]
+```
+
+Without that line, an EC MCP tool that a Codex backend call uses records its rows against the user's open session.
+
 Exit codes:
 
 - `0` success
