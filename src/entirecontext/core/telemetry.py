@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from .llm import BACKEND_CALL_ENV
+from .llm import is_backend_call
 from .session import get_current_session
 
 VALID_APPLICATION_TYPES = ("reference", "decision_change", "code_reuse", "lesson_applied")
@@ -18,13 +17,16 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def inherited_session(parent: dict, session_id: str | None, turn_id: str | None) -> tuple[str | None, str | None]:
-    """Session for a row derived from ``parent`` (an event or selection) when the caller gave none.
+def row_session(parent: dict | None, session_id: str | None, turn_id: str | None) -> tuple[str | None, str | None]:
+    """The session and turn to store on a new telemetry row.
 
-    An EC backend call (``EC_BACKEND_CALL``) has no session of its own and must not
-    inherit the user session that created the parent row.
+    Explicit IDs win; otherwise the row inherits from ``parent`` (the event or
+    selection it derives from). An EC backend call has no session of its own, so
+    it gets none: not inherited, and not passed explicitly by the model either.
     """
-    if os.environ.get(BACKEND_CALL_ENV):
+    if is_backend_call():
+        return None, None
+    if parent is None:
         return session_id, turn_id
     return session_id or parent.get("session_id"), turn_id or parent.get("turn_id")
 
@@ -63,6 +65,7 @@ def record_retrieval_event(
     agent_filter: str | None = None,
     since_filter: str | None = None,
 ) -> dict:
+    session_id, turn_id = row_session(None, session_id, turn_id)
     event_id = str(uuid4())
     now = _now_iso()
     conn.execute(
@@ -123,7 +126,7 @@ def record_retrieval_selection(
     if not event:
         raise ValueError(f"Retrieval event '{retrieval_event_id}' not found")
 
-    session_id, turn_id = inherited_session(event, session_id, turn_id)
+    session_id, turn_id = row_session(event, session_id, turn_id)
     selection_id = str(uuid4())
     now = _now_iso()
     conn.execute(
@@ -181,9 +184,11 @@ def record_context_application(
             raise ValueError(f"Retrieval selection '{selection_id}' not found")
         source_type = selection["result_type"]
         source_id = selection["result_id"]
-        session_id, turn_id = inherited_session(selection, session_id, turn_id)
+        session_id, turn_id = row_session(selection, session_id, turn_id)
     elif not source_type or not source_id:
         raise ValueError("source_type and source_id are required when selection_id is not provided")
+    else:
+        session_id, turn_id = row_session(None, session_id, turn_id)
 
     application_id = str(uuid4())
     now = _now_iso()

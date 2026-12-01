@@ -177,7 +177,13 @@ def event_link(
     from ..core.event import get_event, link_event_session
     from ..core.project import find_project_root
     from ..core.session import get_session
+    from ..core.llm import is_backend_call
     from ..db import get_db
+
+    # An EC backend call owns no session; it must not link a user's session to an event.
+    if is_backend_call():
+        console.print("[red]event link is not available inside an EC backend call.[/red]")
+        raise typer.Exit(1)
 
     repo_path = find_project_root()
     if not repo_path:

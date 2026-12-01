@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from .content_filter import redact_content
 from .context import transaction
-from .telemetry import inherited_session
+from .telemetry import row_session
 from .resolve import escape_like as _escape_like
 from .resolve import resolve_assessment_id as _resolve_assessment_id
 from .resolve import resolve_checkpoint_id as _resolve_checkpoint_id
@@ -337,12 +337,9 @@ def _resolve_outcome_context(
             raise ValueError(f"Turn '{turn_id}' not found")
         if row["session_id"] != session_id:
             raise ValueError("turn_id does not belong to session_id")
-        return session_id, turn_id
+        return row_session(None, session_id, turn_id)
 
-    if selection is not None:
-        return inherited_session(selection, None, None)
-
-    return None, None
+    return row_session(selection, None, None)
 
 
 def create_decision(

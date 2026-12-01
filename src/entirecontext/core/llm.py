@@ -69,6 +69,11 @@ class OpenAIBackend(LLMBackend):
 BACKEND_CALL_ENV = "EC_BACKEND_CALL"
 
 
+def is_backend_call() -> bool:
+    """True inside a ``CLIBackend`` child. Such a process owns no session and must attach nothing to one."""
+    return bool(os.environ.get(BACKEND_CALL_ENV))
+
+
 class CLIBackend(LLMBackend):
     """CLI subprocess backend for codex, claude, etc."""
 

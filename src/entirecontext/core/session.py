@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -120,9 +119,9 @@ def get_current_session(conn, workspace_root: str | None = None) -> dict | None:
     checkpoint, search event, or context application, must not attach to an open
     user session.
     """
-    from .llm import BACKEND_CALL_ENV
+    from .llm import is_backend_call
 
-    if os.environ.get(BACKEND_CALL_ENV):
+    if is_backend_call():
         return None
     if workspace_root is None:
         row = conn.execute(

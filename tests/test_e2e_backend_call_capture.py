@@ -17,7 +17,11 @@ import pytest
 from entirecontext.core.decisions import create_decision, record_decision_outcome
 from entirecontext.core.llm import CLIBackend
 from entirecontext.core.session import get_current_session
-from entirecontext.core.telemetry import record_context_application, record_retrieval_selection
+from entirecontext.core.telemetry import (
+    record_context_application,
+    record_retrieval_event,
+    record_retrieval_selection,
+)
 from entirecontext.db import get_db
 from entirecontext.hooks.codex_ingest import _save_state, ingest_codex_notify_event
 from entirecontext.hooks.handler import handle_hook
@@ -195,6 +199,32 @@ def test_backend_call_telemetry_is_not_attributed_to_open_session(
 
         # `ec checkpoint create` without --session resolves the session the same way.
         current = get_current_session(conn, workspace_root=str(ec_repo))
+
+        # The model can also learn the user's IDs and pass them explicitly.
+        user_turn = conn.execute("SELECT id FROM turns WHERE session_id = 's-backend-1'").fetchone()[0]
+        explicit = {"session_id": "s-backend-1", "turn_id": user_turn}
+        explicit_event = record_retrieval_event(
+            conn,
+            source="mcp",
+            search_type="fts",
+            target="decision",
+            query="q",
+            result_count=0,
+            latency_ms=1,
+            **explicit,
+        )
+        explicit_application = record_context_application(
+            conn, application_type="reference", source_type="decision", source_id=decision["id"], **explicit
+        )
+        explicit_outcome = record_decision_outcome(conn, decision["id"], "accepted", **explicit)
+        explicit_sessions = [
+            conn.execute(f"SELECT session_id FROM {table} WHERE id = ?", (row["id"],)).fetchone()[0]  # noqa: S608
+            for table, row in (
+                ("retrieval_events", explicit_event),
+                ("context_applications", explicit_application),
+                ("decision_outcomes", explicit_outcome),
+            )
+        ]
     finally:
         conn.close()
 
@@ -205,6 +235,46 @@ def test_backend_call_telemetry_is_not_attributed_to_open_session(
     assert selection_session == expected
     assert child_selection["session_id"] == expected
     assert (current["id"] if current else None) == expected
+    assert explicit_sessions == [expected] * 3
+
+
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "unmarked-control"])
+@pytest.mark.parametrize("command", ["checkpoint", "event"])
+def test_backend_call_cannot_attach_cli_rows_to_a_named_session(
+    ec_repo, isolated_global_config, quiet_workers, monkeypatch, marked, command
+):
+    """`ec checkpoint create --session S` and `ec event link E S` refuse inside a backend call."""
+    from typer.testing import CliRunner
+
+    from entirecontext.cli import app
+    from entirecontext.core.event import create_event
+
+    monkeypatch.delenv(MARKER, raising=False)
+    handle_hook("SessionStart", data=_payload(ec_repo))
+    conn = get_db(str(ec_repo))
+    try:
+        event_id = create_event(conn, title="release")["id"]
+    finally:
+        conn.close()
+    if marked:
+        monkeypatch.setenv(MARKER, "1")
+    monkeypatch.chdir(ec_repo)
+
+    args = (
+        ["checkpoint", "create", "--session", "s-backend-1", "-m", "m"]
+        if command == "checkpoint"
+        else ["event", "link", event_id, "s-backend-1"]
+    )
+    result = CliRunner().invoke(app, args)
+
+    table = "checkpoints" if command == "checkpoint" else "event_sessions"
+    rows = _row_counts(ec_repo)[table]
+    if marked:
+        assert result.exit_code == 1
+        assert rows == 0
+    else:
+        assert result.exit_code == 0, result.output
+        assert rows == 1
 
 
 def _write_codex_rollout(codex_home: Path, *, session_id: str, cwd: str) -> None:

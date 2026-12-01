@@ -24,7 +24,13 @@ def checkpoint_create(
     from ..core.git_utils import get_current_branch, get_current_commit, get_diff_stat, get_tracked_files_snapshot
     from ..core.project import get_repo_roots
     from ..core.session import get_current_session, get_session
+    from ..core.llm import is_backend_call
     from ..db import get_db
+
+    # An EC backend call owns no session; it must not attach a checkpoint to a user's session.
+    if is_backend_call():
+        console.print("[red]checkpoint create is not available inside an EC backend call.[/red]")
+        raise typer.Exit(1)
 
     roots = get_repo_roots()
     if not roots:
