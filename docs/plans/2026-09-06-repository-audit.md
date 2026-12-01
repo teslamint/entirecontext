@@ -22,7 +22,7 @@ Do not change ranking formulas or global installation settings.
 | Spec test | Disposition | Plan test(s) | Rationale |
 | --- | --- | --- | --- |
 | `test_semantic_filter_limit` | retained | `test_semantic_filter_limit` | Protect filtered recall. |
-| `test_semantic_target` | retained | `test_semantic_target` | Protect requested result types. |
+| `test_semantic_target` | merged | `test_semantic_target_cli`, `test_semantic_target_mcp`, `test_semantic_target_cross_repo` | Protect requested result types. #267 replaced the single test with one test per public entry point. |
 | `test_checkpoint_timestamp` | retained | `test_checkpoint_timestamp` | Protect incremental export. |
 | `test_export_redaction` | retained | `test_export_redaction` | Protect configured filtering. |
 | `test_disable_remove_guidance_preserves_sibling_in_same_group` | retained | `test_disable_remove_guidance_preserves_sibling_in_same_group` | Protect explicit cleanup and sibling hooks. |
