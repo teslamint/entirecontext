@@ -133,10 +133,13 @@ def _plan_sha256(plan_text: str) -> str:
     if plan_text.startswith("---\n"):
         end = plan_text.find("\n---\n", 3)
         if end != -1:
-            frontmatter = [
-                line for line in plan_text[4:end].split("\n") if PLAN_LIFECYCLE_FIELD_PATTERN.fullmatch(line) is None
-            ]
-            plan_text = "---\n" + "\n".join(frontmatter) + plan_text[end:]
+            # Keep each line's own newline, so an empty block and a blank line never hash alike.
+            kept = (
+                line
+                for line in re.findall(r"[^\n]*\n", plan_text[4 : end + 1])
+                if PLAN_LIFECYCLE_FIELD_PATTERN.fullmatch(line[:-1]) is None
+            )
+            plan_text = "---\n" + "".join(kept) + plan_text[end + 1 :]
     return _sha256(plan_text)
 
 

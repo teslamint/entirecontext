@@ -585,6 +585,18 @@ def test_validate_rejects_plan_edits_outside_lifecycle_fields(tmp_path: Path) ->
         assert "Plan hash mismatch for check" in result.stderr
 
 
+def test_validate_rejects_blank_line_added_to_lifecycle_only_frontmatter(tmp_path: Path) -> None:
+    plan, spec, _ = _contract(tmp_path)
+    plan.write_text("---\nstatus: approved\n---\n" + plan.read_text(encoding="utf-8"), encoding="utf-8")
+    assert _run(tmp_path, "record", plan, spec).returncode == 0
+    _replace(plan, "status: approved\n", "status: approved\n\n")
+
+    result = _run(tmp_path, "validate", plan, spec)
+
+    assert result.returncode != 0
+    assert "Plan hash mismatch for check" in result.stderr
+
+
 def test_validate_rejects_stale_command_evidence(tmp_path: Path) -> None:
     plan, spec, _ = _contract(tmp_path)
     assert _run(tmp_path, "record", plan, spec).returncode == 0
