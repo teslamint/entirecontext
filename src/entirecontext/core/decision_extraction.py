@@ -679,19 +679,14 @@ def parse_llm_response(raw: str, bundle: SignalBundle) -> list[CandidateDraft]:
 # ---------------------------------------------------------------------------
 
 
-# Title-word Jaccard at or above this value counts as a full duplicate. On the
-# July 2026 archaeology pairs, clear paraphrases scored 0.67-0.73 and unrelated
-# nearest titles mostly 0.0-0.2; a title alone cannot separate the 0.3-0.5 band.
-_DEDUP_FULL_SIMILARITY = 0.5
-
-
 def _closest_title(title_tokens: set[str], rows: list[Any]) -> tuple[float, Any]:
-    """Return the dedup score of the closest FTS hit and its rowid.
+    """Return the highest title-word Jaccard similarity among FTS hits and its rowid.
 
-    The score is title-word Jaccard scaled so ``_DEDUP_FULL_SIMILARITY`` and
-    above give 1.0. It is absolute: it does not depend on how many other rows
-    matched, so a weak overlap stays weak in a large corpus. Ties keep the
-    earlier (better bm25) row.
+    The score is absolute: it does not depend on how many other rows matched,
+    so a weak overlap stays weak in a large corpus and an identical title is 1.0.
+    Title overlap cannot tell a reworded duplicate from an unrelated title with
+    shared words, so the penalty stays proportional and human review catches
+    reworded duplicates. Ties keep the earlier (better bm25) row.
     """
     best_score, best_rowid = 0.0, None
     for row in rows:
@@ -700,7 +695,7 @@ def _closest_title(title_tokens: set[str], rows: list[Any]) -> tuple[float, Any]
         score = len(title_tokens & other) / len(union) if union else 0.0
         if best_rowid is None or score > best_score:
             best_score, best_rowid = score, row["rowid"]
-    return min(1.0, best_score / _DEDUP_FULL_SIMILARITY), best_rowid
+    return best_score, best_rowid
 
 
 def dedup(conn, draft: CandidateDraft) -> DedupResult:
@@ -1187,6 +1182,10 @@ def run_extraction(
         for draft in drafts:
             dedup_result = dedup(conn, draft)
             score, breakdown = score_confidence(draft, dedup_result)
+            # Decision 0ec99bc0: archaeology admission must not depend on the run-date
+            # accepted-outcome boost, so keep the exact score before outcome feedback.
+            # The contradicted penalty still applies; the boost only raises the stored score.
+            pre_feedback_score = score
             if extraction_weights.outcome_feedback_enabled and draft.files:
                 stats = get_file_outcome_stats(
                     conn,
@@ -1201,13 +1200,9 @@ def run_extraction(
                     boost=extraction_weights.accepted_boost_amount,
                     boost_threshold=extraction_weights.accepted_boost_threshold,
                 )
-            # Decision 0ec99bc0: archaeology admission must not depend on the run-date
-            # accepted-outcome boost; the boost still raises the stored score.
-            # The boost and the contradicted penalty are exclusive, so a boosted
-            # draft's pre-feedback score is its score without the boost.
             admission_score = score
             if draft.source_type == "archaeology" and breakdown.get("outcome_feedback", {}).get("boost_applied"):
-                admission_score = breakdown["final_before_outcome_feedback"]
+                admission_score = pre_feedback_score
             if admission_score < min_confidence:
                 outcome.low_confidence_skipped += 1
                 _record_dropped_draft(conn, draft, score, admission_score, breakdown, min_confidence)

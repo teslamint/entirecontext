@@ -151,50 +151,6 @@ class TestDedupAbsoluteSimilarity:
         assert dedup(ec_db, near).score_vs_decisions > 0.5
         assert dedup(ec_db, far).score_vs_decisions < dedup(ec_db, near).score_vs_decisions
 
-    def test_paraphrased_duplicate_takes_the_full_penalty(self, ec_db):
-        """A reworded title of an existing decision must not escape as a weak overlap."""
-        from entirecontext.core.decision_extraction import dedup
-
-        create_decision(ec_db, title="Hybrid keyword and LLM extraction on SessionEnd", rationale="seed")
-        draft = _mock_draft("archaeology")
-        draft.title = "Hybrid keyword then LLM pipeline for SessionEnd extraction"
-        assert dedup(ec_db, draft).score_vs_decisions == 1.0
-
-    def test_paraphrased_duplicate_of_decision_and_candidate_is_dropped(self, ec_db):
-        from unittest.mock import patch
-
-        from entirecontext.core.decision_extraction import run_extraction
-
-        create_decision(ec_db, title="Hybrid keyword and LLM extraction on SessionEnd", rationale="seed")
-        pending = _mock_draft("archaeology")
-        pending.title = "Hybrid keyword plus LLM extraction for SessionEnd"
-        pending.session_id = None
-        seeded = persist_candidate(ec_db, pending, 0.5, {}, DedupResult(dedup_key=compute_dedup_key(pending.title)))
-        assert seeded.inserted
-
-        bundle = SignalBundle(
-            source_type="archaeology",
-            source_id="commit-dup1",
-            session_id=None,
-            checkpoint_id=None,
-            assessment_id=None,
-            text_blocks=["diff"],
-            files=["hooks.py"],
-        )
-        response = json.dumps(
-            [
-                {
-                    "title": "Hybrid keyword then LLM pipeline for SessionEnd extraction",
-                    "rationale": "keyword filter first keeps LLM calls cheap on most sessions",
-                    "rejected_alternatives": ["LLM on every session"],
-                }
-            ]
-        )
-        with patch("entirecontext.core.decision_extraction.call_extraction_llm", return_value=response):
-            outcome = run_extraction(ec_db, None, "/tmp/fake", bundles=[bundle], min_confidence=0.35)
-        assert outcome.candidates_inserted == 0
-        assert outcome.low_confidence_skipped == 1
-
     def test_hangul_words_count_toward_similarity(self, ec_db):
         """Korean words must count, or titles that share only an identifier look like full duplicates."""
         from entirecontext.core.decision_extraction import dedup
@@ -204,7 +160,7 @@ class TestDedupAbsoluteSimilarity:
         draft.title = "auto_extract 기본값을 true로 전환"
         result = dedup(ec_db, draft)
         assert result.similar_decision_id is not None
-        assert result.score_vs_decisions < 1.0
+        assert result.score_vs_decisions < 0.5
 
 
 # ---------------------------------------------------------------------------
@@ -705,6 +661,45 @@ class TestConfidenceThreshold:
         assert meta["breakdown"]["outcome_feedback"]["boost_applied"] is True
         assert meta["confidence"] == pytest.approx(0.35)
         assert meta["admission_confidence"] == pytest.approx(0.25)
+
+    @pytest.mark.parametrize("with_accepted_outcomes", [False, True])
+    def test_admission_ignores_boost_at_full_precision(self, ec_db, with_accepted_outcomes):
+        """The cutoff sees the same unrounded score whether or not the boost applied."""
+        from unittest.mock import patch
+
+        from entirecontext.core.decision_extraction import run_extraction
+        from entirecontext.core.decisions import link_decision_to_file, record_decision_outcome
+
+        prior = create_decision(ec_db, title="Widget layout grid spacing", rationale="seed")
+        link_decision_to_file(ec_db, prior["id"], "ui/widget.py")
+        if with_accepted_outcomes:
+            for _ in range(3):
+                record_decision_outcome(ec_db, prior["id"], "accepted")
+
+        bundle = SignalBundle(
+            source_type="archaeology",
+            source_id="commit-round1",
+            session_id=None,
+            checkpoint_id=None,
+            assessment_id=None,
+            text_blocks=["diff"],
+            files=["ui/widget.py"],
+        )
+        # 0.65 - 0.25 * (1/7) = 0.6142857...; its 4-decimal rounding 0.6143 is above the cutoff.
+        response = json.dumps(
+            [
+                {
+                    "title": "Rename widget cache keys",
+                    "rationale": "old keys collided across tenants after the cache split",
+                    "rejected_alternatives": ["prefix keys at read time"],
+                }
+            ]
+        )
+        with patch("entirecontext.core.decision_extraction.call_extraction_llm", return_value=response):
+            outcome = run_extraction(ec_db, None, "/tmp/fake", bundles=[bundle], min_confidence=0.61429)
+
+        assert outcome.candidates_inserted == 0
+        assert outcome.low_confidence_skipped == 1
 
 
 # ---------------------------------------------------------------------------
