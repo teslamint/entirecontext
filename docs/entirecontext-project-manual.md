@@ -963,7 +963,7 @@ Version and schema drift have been a repeated risk. When releasing or changing s
 | Project setup commands | init/enable/disable/status/config/doctor/project merge-worktree | `src/entirecontext/cli/project_cmds.py`, `README.md`. |
 | MCP tool surface | 29 exported `ec_*` tools grouped by workflow | `src/entirecontext/mcp/server.py`, `src/entirecontext/mcp/tools/*.py`, `tests/test_contract_sync.py`, `README.md`. |
 | Hook lifecycle | SessionStart, UserPromptSubmit, Stop, PostToolUse, SessionEnd, PostCommit | `src/entirecontext/hooks/handler.py`, `session_lifecycle.py`, `turn_capture.py`, `decision_hooks.py`, `README.md`. |
-| Data model | Schema v14, table groups, FTS, candidates, retrieval telemetry | `src/entirecontext/db/schema.py`, `docs/spec.md`. |
+| Data model | Schema v22, table groups, FTS, candidates, retrieval telemetry | `src/entirecontext/db/schema.py`, `docs/spec.md`. |
 | Configuration | Defaults and merge order | `src/entirecontext/core/config.py`, `README.md`, `docs/spec.md`. |
 | Search and indexing | Regex/FTS/AST/semantic concepts | `src/entirecontext/core/search.py`, `embedding.py`, `ast_index.py`, MCP search tools. |
 | Decision lifecycle | Staleness, outcomes, supersession, candidates | `src/entirecontext/core/decisions.py`, `src/entirecontext/cli/decisions_cmds.py`, `src/entirecontext/mcp/tools/decisions.py`, `docs/decisions_outcomes.md`. |
