@@ -2,6 +2,9 @@
 
 import json
 from unittest.mock import patch
+
+import pytest
+
 from entirecontext.core.decision_extraction import (
     SignalBundle,
     run_extraction,
@@ -92,6 +95,6 @@ def test_dropped_draft_records_its_score_and_penalties(ec_db):
     meta = json.loads(rows[0]["metadata"])
     assert meta["source_id"] == "commit-dropped1"
     assert meta["min_confidence"] == 0.99
-    assert meta["confidence"] == meta["breakdown"]["final"]
+    assert meta["confidence"] == pytest.approx(meta["breakdown"]["final"], abs=1e-4)
     assert meta["admission_confidence"] == meta["confidence"]
     assert set(meta["breakdown"]["penalties"]) == {"vs_decisions", "vs_candidates"}

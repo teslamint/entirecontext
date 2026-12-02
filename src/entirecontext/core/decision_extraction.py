@@ -1115,8 +1115,9 @@ def _record_dropped_draft(
             message=draft.title,
             metadata={
                 "source_id": draft.source_id,
-                "confidence": round(score, 4),
-                "admission_confidence": round(admission_score, 4),
+                # Unrounded, so the record agrees with the comparison that dropped the draft.
+                "confidence": score,
+                "admission_confidence": admission_score,
                 "min_confidence": min_confidence,
                 "breakdown": breakdown,
             },

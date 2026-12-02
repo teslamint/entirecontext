@@ -700,6 +700,13 @@ class TestConfidenceThreshold:
 
         assert outcome.candidates_inserted == 0
         assert outcome.low_confidence_skipped == 1
+        meta = json.loads(
+            ec_db.execute(
+                "SELECT metadata FROM operation_events WHERE operation_name = 'decision_candidate_dropped'"
+            ).fetchone()["metadata"]
+        )
+        # The record must show the score that failed the cutoff, not a rounding of it.
+        assert meta["admission_confidence"] < meta["min_confidence"]
 
 
 # ---------------------------------------------------------------------------
