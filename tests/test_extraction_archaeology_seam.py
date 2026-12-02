@@ -56,3 +56,41 @@ def test_run_extraction_with_injected_bundles_persists_candidate_with_null_sessi
     assert row is not None
     assert row["session_id"] is None
     assert row["source_type"] == "archaeology"
+
+
+def test_dropped_draft_records_its_score_and_penalties(ec_db):
+    """A draft below min_confidence leaves an operation_events row with its score breakdown."""
+    bundle = SignalBundle(
+        source_type="archaeology",
+        source_id="commit-dropped1",
+        session_id=None,
+        checkpoint_id=None,
+        assessment_id=None,
+        text_blocks=["diff --git a/foo.py b/foo.py\nSwitched from X to Y because Z."],
+        files=["foo.py"],
+    )
+    mock_response = json.dumps([{"title": "Switch from X to Y", "rationale": "Z requires it"}])
+    with patch(
+        "entirecontext.core.decision_extraction.call_extraction_llm",
+        return_value=mock_response,
+    ):
+        outcome = run_extraction(
+            ec_db,
+            session_id=None,
+            repo_path="/tmp/fake",
+            bundles=[bundle],
+            min_confidence=0.99,
+        )
+
+    assert outcome.low_confidence_skipped == 1
+    rows = ec_db.execute(
+        "SELECT phase, message, metadata FROM operation_events WHERE operation_name = 'decision_candidate_dropped'"
+    ).fetchall()
+    assert len(rows) == 1
+    assert rows[0]["phase"] == "archaeology"
+    assert rows[0]["message"] == "Switch from X to Y"
+    meta = json.loads(rows[0]["metadata"])
+    assert meta["source_id"] == "commit-dropped1"
+    assert meta["min_confidence"] == 0.99
+    assert meta["confidence"] == meta["breakdown"]["final"]
+    assert set(meta["breakdown"]["penalties"]) == {"vs_decisions", "vs_candidates"}

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `tests/test_contract_sync.py` checks every current-schema mention in `docs/entirecontext-project-manual.md` against `SCHEMA_VERSION`. Before, only the CHANGELOG was checked, and a "Schema v14" row stayed in the manual across schema v15–v22. (#315)
+- Decision extraction now records each draft it drops below `min_confidence` as an `operation_events` row (`operation_name = 'decision_candidate_dropped'`, phase = source type). The row holds the title, source, score, threshold, and full score breakdown, so a low candidate yield can be explained after the run.
 
 ## [0.19.0] - 2026-12-02
 

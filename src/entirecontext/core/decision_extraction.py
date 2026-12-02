@@ -1118,6 +1118,35 @@ class ExtractionOutcome:
     warnings: list[str] = field(default_factory=list)
 
 
+def _record_dropped_draft(
+    conn, draft: CandidateDraft, score: float, breakdown: dict[str, Any], min_confidence: float
+) -> None:
+    """Keep the score of a draft below ``min_confidence`` so yield can be measured.
+
+    Telemetry is best effort: a failed insert must not stop extraction.
+    """
+    try:
+        from .telemetry import record_operation_event
+
+        record_operation_event(
+            conn,
+            source="extraction",
+            operation_name="decision_candidate_dropped",
+            phase=draft.source_type,
+            status="ok",
+            session_id=draft.session_id,
+            message=draft.title,
+            metadata={
+                "source_id": draft.source_id,
+                "confidence": round(score, 4),
+                "min_confidence": min_confidence,
+                "breakdown": breakdown,
+            },
+        )
+    except Exception:
+        return
+
+
 def run_extraction(
     conn,
     session_id: str | None,
@@ -1191,6 +1220,7 @@ def run_extraction(
                 )
             if score < min_confidence:
                 outcome.low_confidence_skipped += 1
+                _record_dropped_draft(conn, draft, score, breakdown, min_confidence)
                 continue
             persist_result = persist_candidate(conn, draft, score, breakdown, dedup_result)
             if persist_result.inserted:
