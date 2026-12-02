@@ -192,16 +192,20 @@ def test_schema_version_in_changelog() -> None:
 
 # Current-schema phrasings: "schema version is **22**", "schema version: 22", "Schema v22".
 # Emphasis, "is", and the colon are optional so a reworded mention is still checked.
+# Word gaps may hold one newline (hard-wrapped Markdown) but not a blank line.
 # Migration references ("migrations/v022.py", "migration v15") do not match.
-_MANUAL_SCHEMA_MENTION = re.compile(r"\bschema(?:\s+version)?(?:\s+is)?[\s:]+[*_]*v?(\d+)(?!\d)", re.IGNORECASE)
+_GAP = r"(?:[ \t]+\n?[ \t]*|\n[ \t]*)"
+_MANUAL_SCHEMA_MENTION = re.compile(
+    rf"\bschema(?:{_GAP}version)?(?:{_GAP}is)?(?:{_GAP}|[ \t]*:{_GAP}?)[*_]*v?(\d+)(?!\d)", re.IGNORECASE
+)
 
 
 def _manual_schema_mentions(text: str) -> list[tuple[int, int]]:
-    """Return ``(line_number, version)`` for each current-schema mention in ``text``."""
+    """Return ``(line_number, version)`` for each current-schema mention in ``text``;
+    the line is the one that holds the version number."""
     return [
-        (lineno, int(match.group(1)))
-        for lineno, line in enumerate(text.splitlines(), start=1)
-        for match in _MANUAL_SCHEMA_MENTION.finditer(line)
+        (text.count("\n", 0, match.start(1)) + 1, int(match.group(1)))
+        for match in _MANUAL_SCHEMA_MENTION.finditer(text)
     ]
 
 
@@ -221,6 +225,7 @@ def test_schema_version_in_manual() -> None:
 def test_manual_schema_mentions_skip_migration_references() -> None:
     text = (
         "Schema v14 row.\nThe local schema version is **9**.\nThe local schema version is 14.\n"
-        "schema version: _15_\nSee `db/migrations/v022.py` and migration v15."
+        "schema version: _15_\nThe local schema\nversion is **16**.\n"
+        "### Schema\n\n17 tables.\nSee `db/migrations/v022.py` and migration v15."
     )
-    assert _manual_schema_mentions(text) == [(1, 14), (2, 9), (3, 14), (4, 15)]
+    assert _manual_schema_mentions(text) == [(1, 14), (2, 9), (3, 14), (4, 15), (6, 16)]
