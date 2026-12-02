@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tests/test_contract_sync.py` checks every current-schema mention in `docs/entirecontext-project-manual.md` against `SCHEMA_VERSION`. Before, only the CHANGELOG was checked, and a "Schema v14" row stayed in the manual across schema v15–v22. (#315)
 - Decision extraction now records each draft it drops below `min_confidence` as an `operation_events` row (`operation_name = 'decision_candidate_dropped'`, phase = source type). The row holds the title, source, score, threshold, and full score breakdown, so a low candidate yield can be explained after the run.
 
+### Fixed
+
+- The duplicate penalty in decision extraction now scales with how alike the titles are. Before, the closest of several FTS matches scored 1.0 whenever their ranks differed, however weak the overlap, so most new drafts took the full penalty in a large decision corpus. The score is now the title-word overlap (Jaccard) with the closest match: an identical title still scores 1.0, and an unrelated title scores near 0.
+- An archaeology draft must pass `min_confidence` without the accepted-outcome boost. That boost counts outcomes from the 60 days before the run, so it made the result depend on the run date. The boost still raises the stored score of a draft that passes.
+
 ## [0.19.0] - 2026-12-02
 
 EC's own LLM backend calls are no longer captured as sessions, `ec doctor` checks the Codex MCP setting this needs, and Plan validation runs in CI. Dogfooding maturity at release: 76/100 (`applied_context_rate` 4.0%, `lesson_reuse_rate` 22%).

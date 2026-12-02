@@ -106,40 +106,50 @@ class TestNormalization:
         assert _tokenize_title_for_fts("") is None
 
 
-class TestNormalizeFTSScores:
-    def test_single_match_returns_mid_value(self):
-        """Regression: single-match must return mid-value 0.5 (matching
-        core.decisions._fts_rank_decisions_from_diff convention), not
-        1.0. Otherwise any single FTS hit on a shared stopword-adjacent
-        token propagates as the full dedup penalty weight and zeros out
-        legitimate candidates."""
-        from entirecontext.core.decision_extraction import _normalize_fts_scores
+class TestDedupAbsoluteSimilarity:
+    def test_unrelated_title_keeps_its_score_against_a_large_corpus(self, ec_db):
+        """A shared word must not count as a duplicate just because the corpus has several weak hits."""
+        from entirecontext.core.decision_extraction import dedup
 
-        class _Row(dict):
-            def __getitem__(self, key):
-                return super().__getitem__(key)
+        for i, title in enumerate(
+            [
+                "Decision extraction runs as a background worker",
+                "Run extraction on SessionEnd only",
+                "Extraction prompt keeps rejected alternatives",
+                "Cap extraction retries for the Stop hook source",
+                "Extraction weights load from the decisions config section",
+            ]
+        ):
+            create_decision(ec_db, title=title, rationale=f"seed {i}")
 
-        rows = [_Row({"rowid": 1, "rank": -1.5})]
-        result = _normalize_fts_scores(rows)
-        assert result == {"1": 0.5}
+        draft = _mock_draft("archaeology")
+        draft.title = "Record dropped extraction drafts in telemetry"
+        result = dedup(ec_db, draft)
+        assert result.similar_decision_id is not None
+        assert result.score_vs_decisions < 0.3
 
-    def test_multi_match_spans_zero_to_one(self):
-        from entirecontext.core.decision_extraction import _normalize_fts_scores
+    def test_same_title_is_a_full_duplicate(self, ec_db):
+        from entirecontext.core.decision_extraction import dedup
 
-        rows = [
-            {"rowid": 1, "rank": -1.0},  # weakest
-            {"rowid": 2, "rank": -3.0},  # strongest (bm25 is negative)
-            {"rowid": 3, "rank": -2.0},  # middle
-        ]
-        result = _normalize_fts_scores(rows)
-        assert result["1"] == 0.0
-        assert result["2"] == 1.0
-        assert result["3"] == 0.5
+        create_decision(ec_db, title="Use Redis over memcached for the cache layer", rationale="seed")
+        create_decision(ec_db, title="Cache invalidation runs on write", rationale="seed")
 
-    def test_empty_input(self):
-        from entirecontext.core.decision_extraction import _normalize_fts_scores
+        draft = _mock_draft("archaeology")
+        draft.title = "Use Redis over memcached for the cache layer"
+        assert dedup(ec_db, draft).score_vs_decisions == 1.0
 
-        assert _normalize_fts_scores([]) == {}
+    def test_near_duplicate_scores_above_unrelated(self, ec_db):
+        from entirecontext.core.decision_extraction import dedup
+
+        create_decision(ec_db, title="Hybrid keyword and LLM extraction on SessionEnd", rationale="seed")
+        create_decision(ec_db, title="SessionEnd hook writes summaries", rationale="seed")
+
+        near = _mock_draft("archaeology")
+        near.title = "Hybrid keyword then LLM pipeline for SessionEnd extraction"
+        far = _mock_draft("archaeology")
+        far.title = "SessionEnd timeout guard for slow disks"
+        assert dedup(ec_db, near).score_vs_decisions > 0.5
+        assert dedup(ec_db, far).score_vs_decisions < dedup(ec_db, near).score_vs_decisions
 
 
 # ---------------------------------------------------------------------------
@@ -601,6 +611,43 @@ class TestConfidenceThreshold:
         outcome = run_extraction(ec_db, session["id"], str(ec_repo), min_confidence=1.0)
         assert outcome.candidates_inserted == 0
         assert outcome.low_confidence_skipped >= 1
+
+    def test_accepted_boost_cannot_admit_an_archaeology_draft(self, ec_db):
+        """Decision 0ec99bc0: the 60-day accepted-outcome boost must not move a draft across the cutoff."""
+        from unittest.mock import patch
+
+        from entirecontext.core.decision_extraction import run_extraction
+        from entirecontext.core.decisions import link_decision_to_file, record_decision_outcome
+
+        files = [f"src/pkg/mod{i}.py" for i in range(6)]  # >5 files: no file-scope bonus
+        prior = create_decision(ec_db, title="Unrelated prior choice", rationale="seed")
+        for fp in files:
+            link_decision_to_file(ec_db, prior["id"], fp)
+        for _ in range(3):
+            record_decision_outcome(ec_db, prior["id"], "accepted")
+
+        bundle = SignalBundle(
+            source_type="archaeology",
+            source_id="commit-boost1",
+            session_id=None,
+            checkpoint_id=None,
+            assessment_id=None,
+            text_blocks=["diff"],
+            files=files,
+        )
+        # base 0.25, short rationale, no alternatives, >5 files: 0.25 before the boost, 0.35 after it.
+        response = json.dumps([{"title": "Rename module constants", "rationale": "short"}])
+        with patch("entirecontext.core.decision_extraction.call_extraction_llm", return_value=response):
+            outcome = run_extraction(ec_db, None, "/tmp/fake", bundles=[bundle], min_confidence=0.35)
+
+        assert outcome.candidates_inserted == 0
+        assert outcome.low_confidence_skipped == 1
+        meta = json.loads(
+            ec_db.execute(
+                "SELECT metadata FROM operation_events WHERE operation_name = 'decision_candidate_dropped'"
+            ).fetchone()["metadata"]
+        )
+        assert meta["breakdown"]["outcome_feedback"]["boost_applied"] is True
 
 
 # ---------------------------------------------------------------------------
