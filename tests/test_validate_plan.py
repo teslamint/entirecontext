@@ -533,6 +533,70 @@ def test_validate_rejects_non_lf_plan_commands(tmp_path: Path) -> None:
     assert "must begin with set -euo pipefail" in unicode_separator.stderr
 
 
+def _with_frontmatter(plan: Path, *lines: str) -> None:
+    frontmatter = "\n".join(("---", "schema: plan/v1", "title: Sample", *lines, "---", ""))
+    plan.write_text(frontmatter + plan.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def _replace(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def test_validate_accepts_plan_lifecycle_updates_after_record(tmp_path: Path) -> None:
+    plan, spec, _ = _contract(tmp_path)
+    _with_frontmatter(plan, "status: draft")
+    assert _run(tmp_path, "record", plan, spec).returncode == 0
+
+    _replace(plan, "status: draft\n", f"status: approved\nbody_seal: {'a' * 64}\n")
+    approved = _run(tmp_path, "validate", plan, spec)
+    _replace(plan, "status: approved\n", "status: done\ncompleted_by: 0123456789abcdef\n")
+    done = _run(tmp_path, "validate", plan, spec)
+    _replace(
+        plan,
+        "status: done\ncompleted_by: 0123456789abcdef\n",
+        "status: superseded\nsuperseded_by: docs/plans/next.md\n",
+    )
+    superseded = _run(tmp_path, "validate", plan, spec)
+
+    assert approved.returncode == 0, approved.stderr
+    assert done.returncode == 0, done.stderr
+    assert superseded.returncode == 0, superseded.stderr
+
+
+def test_validate_rejects_plan_edits_outside_lifecycle_fields(tmp_path: Path) -> None:
+    plan, spec, _ = _contract(tmp_path)
+    _with_frontmatter(plan, "status: approved")
+    assert _run(tmp_path, "record", plan, spec).returncode == 0
+    original = plan.read_text(encoding="utf-8")
+
+    for old, new in (
+        ("title: Sample\n", "title: Renamed\n"),
+        ("status: approved\n", "status:approved-by-me\n"),
+        ("status: approved\n", "status: done\nscope: widened\n"),
+        ("# Sample Plan\n", "# Sample Plan\n\nstatus: done\n"),
+    ):
+        _replace(plan, old, new)
+        result = _run(tmp_path, "validate", plan, spec)
+        plan.write_text(original, encoding="utf-8")
+
+        assert result.returncode != 0, new
+        assert "Plan hash mismatch for check" in result.stderr
+
+
+def test_validate_rejects_blank_line_added_to_lifecycle_only_frontmatter(tmp_path: Path) -> None:
+    plan, spec, _ = _contract(tmp_path)
+    plan.write_text("---\nstatus: approved\n---\n" + plan.read_text(encoding="utf-8"), encoding="utf-8")
+    assert _run(tmp_path, "record", plan, spec).returncode == 0
+    _replace(plan, "status: approved\n", "status: approved\n\n")
+
+    result = _run(tmp_path, "validate", plan, spec)
+
+    assert result.returncode != 0
+    assert "Plan hash mismatch for check" in result.stderr
+
+
 def test_validate_rejects_stale_command_evidence(tmp_path: Path) -> None:
     plan, spec, _ = _contract(tmp_path)
     assert _run(tmp_path, "record", plan, spec).returncode == 0
