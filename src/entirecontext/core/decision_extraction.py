@@ -203,30 +203,26 @@ def compute_dedup_key(title: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12]
 
 
-def _tokenize_title_for_fts(title: str, max_tokens: int = 10) -> str | None:
+def _title_tokens(title: str) -> set[str]:
     if not title:
-        return None
-    tokens: dict[str, int] = {}
+        return set()
     parts = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?=[A-Z][a-z]|\b)|[a-z]+", title)
     words = re.findall(r"[a-zA-Z_][a-zA-Z0-9_]{2,}", title)
-    for t in {tok.lower() for tok in parts + words}:
-        if len(t) < 3:
-            continue
-        if t in _CODE_STOPWORDS_TITLE:
-            continue
-        if re.fullmatch(r"[0-9a-f]+", t):
-            continue
-        tokens[t] = tokens.get(t, 0) + 1
+    tokens = {
+        t
+        for t in {tok.lower() for tok in parts + words}
+        if len(t) >= 3 and t not in _CODE_STOPWORDS_TITLE and not re.fullmatch(r"[0-9a-f]+", t)
+    }
+    # Hangul words (two syllables or more), so Korean titles that share one identifier are not equal.
+    tokens.update(t for t in re.findall(r"[\uac00-\ud7a3]+", title) if len(t) >= 2)
+    return tokens
+
+
+def _tokenize_title_for_fts(title: str, max_tokens: int = 10) -> str | None:
+    tokens = sorted(_title_tokens(title))[:max_tokens]
     if not tokens:
         return None
-    sorted_tokens = sorted(tokens, key=tokens.__getitem__, reverse=True)[:max_tokens]
-    safe = []
-    for tok in sorted_tokens:
-        if tok.upper() in ("AND", "OR", "NOT", "NEAR"):
-            safe.append(f'"{tok}"')
-        else:
-            safe.append(tok)
-    return " OR ".join(safe)
+    return " OR ".join(f'"{tok}"' if tok.upper() in ("AND", "OR", "NOT", "NEAR") else tok for tok in tokens)
 
 
 # ---------------------------------------------------------------------------
@@ -683,34 +679,23 @@ def parse_llm_response(raw: str, bundle: SignalBundle) -> list[CandidateDraft]:
 # ---------------------------------------------------------------------------
 
 
-def _normalize_fts_scores(rows: list[Any]) -> dict[str, float]:
-    """Normalize FTS5 bm25 ranks into [0.0, 1.0] using min-max rescaling.
+def _closest_title(title_tokens: set[str], rows: list[Any]) -> tuple[float, Any]:
+    """Return the highest title-word Jaccard similarity among FTS hits and its rowid.
 
-    Matches the convention in core.decisions._fts_rank_decisions_from_diff
-    (lines 1014-1018), which collapses a single-row result set to the
-    *mid* value (2.0 out of [0.5, 4.0]) rather than the max. We do the
-    same with our [0.0, 1.0] range — single-row → 0.5 — so that a
-    single weak FTS hit does not propagate as the full dedup penalty
-    weight and zero out legitimate candidates that happen to share one
-    stopword-adjacent token with a prior decision. True duplicates are
-    still caught by the exact dedup_key gate via the unique index.
+    The score is absolute: it does not depend on how many other rows matched,
+    so a weak overlap stays weak in a large corpus and an identical title is 1.0.
+    Title overlap cannot tell a reworded duplicate from an unrelated title with
+    shared words, so the penalty stays proportional and human review catches
+    reworded duplicates. Ties keep the earlier (better bm25) row.
     """
-    if not rows:
-        return {}
-    raw_scores = {r["rowid"]: -float(r["rank"]) for r in rows}
-    if not raw_scores:
-        return {}
-    mx = max(raw_scores.values())
-    mn = min(raw_scores.values())
-    result: dict[str, float] = {}
-    if mx == mn:
-        for rowid in raw_scores:
-            result[str(rowid)] = 0.5
-    else:
-        span = mx - mn
-        for rowid, raw in raw_scores.items():
-            result[str(rowid)] = (raw - mn) / span
-    return result
+    best_score, best_rowid = 0.0, None
+    for row in rows:
+        other = _title_tokens(row["title"])
+        union = title_tokens | other
+        score = len(title_tokens & other) / len(union) if union else 0.0
+        if best_rowid is None or score > best_score:
+            best_score, best_rowid = score, row["rowid"]
+    return best_score, best_rowid
 
 
 def dedup(conn, draft: CandidateDraft) -> DedupResult:
@@ -720,31 +705,27 @@ def dedup(conn, draft: CandidateDraft) -> DedupResult:
     fts_query = _tokenize_title_for_fts(draft.title)
     if not fts_query:
         return result
+    title_tokens = _title_tokens(draft.title)
 
     # vs. decisions
     try:
         decisions_rows = conn.execute(
-            "SELECT rowid, rank FROM fts_decisions WHERE fts_decisions MATCH ? ORDER BY rank LIMIT 10",
+            "SELECT d.rowid AS rowid, d.id AS id, d.title AS title FROM fts_decisions f "
+            "JOIN decisions d ON d.rowid = f.rowid "
+            "WHERE fts_decisions MATCH ? ORDER BY f.rank LIMIT 10",
             (fts_query,),
         ).fetchall()
     except Exception:
         decisions_rows = []
     if decisions_rows:
-        normalized = _normalize_fts_scores(decisions_rows)
-        if normalized:
-            top_rowid, top_score = max(normalized.items(), key=lambda kv: kv[1])
-            result.score_vs_decisions = top_score
-            try:
-                id_row = conn.execute("SELECT id FROM decisions WHERE rowid = ?", (int(top_rowid),)).fetchone()
-                if id_row:
-                    result.similar_decision_id = id_row["id"]
-            except Exception:
-                pass
+        score, rowid = _closest_title(title_tokens, decisions_rows)
+        result.score_vs_decisions = score
+        result.similar_decision_id = next(r["id"] for r in decisions_rows if r["rowid"] == rowid)
 
     # vs. pending candidates
     try:
         cand_rows = conn.execute(
-            "SELECT fdc.rowid AS rowid, fdc.rank AS rank FROM fts_decision_candidates fdc "
+            "SELECT dc.rowid AS rowid, dc.id AS id, dc.title AS title FROM fts_decision_candidates fdc "
             "JOIN decision_candidates dc ON dc.rowid = fdc.rowid "
             "WHERE fts_decision_candidates MATCH ? AND dc.review_status = 'pending' "
             "ORDER BY fdc.rank LIMIT 10",
@@ -753,18 +734,9 @@ def dedup(conn, draft: CandidateDraft) -> DedupResult:
     except Exception:
         cand_rows = []
     if cand_rows:
-        normalized = _normalize_fts_scores(cand_rows)
-        if normalized:
-            top_rowid, top_score = max(normalized.items(), key=lambda kv: kv[1])
-            result.score_vs_candidates = top_score
-            try:
-                id_row = conn.execute(
-                    "SELECT id FROM decision_candidates WHERE rowid = ?", (int(top_rowid),)
-                ).fetchone()
-                if id_row:
-                    result.similar_candidate_id = id_row["id"]
-            except Exception:
-                pass
+        score, rowid = _closest_title(title_tokens, cand_rows)
+        result.score_vs_candidates = score
+        result.similar_candidate_id = next(r["id"] for r in cand_rows if r["rowid"] == rowid)
 
     return result
 
@@ -1118,6 +1090,42 @@ class ExtractionOutcome:
     warnings: list[str] = field(default_factory=list)
 
 
+def _record_dropped_draft(
+    conn,
+    draft: CandidateDraft,
+    score: float,
+    admission_score: float,
+    breakdown: dict[str, Any],
+    min_confidence: float,
+) -> None:
+    """Keep the score of a draft below ``min_confidence`` so yield can be measured.
+
+    Telemetry is best effort: a failed insert must not stop extraction.
+    """
+    try:
+        from .telemetry import record_operation_event
+
+        record_operation_event(
+            conn,
+            source="extraction",
+            operation_name="decision_candidate_dropped",
+            phase=draft.source_type,
+            status="ok",
+            session_id=draft.session_id,
+            message=draft.title,
+            metadata={
+                "source_id": draft.source_id,
+                # Unrounded, so the record agrees with the comparison that dropped the draft.
+                "confidence": score,
+                "admission_confidence": admission_score,
+                "min_confidence": min_confidence,
+                "breakdown": breakdown,
+            },
+        )
+    except Exception:
+        return
+
+
 def run_extraction(
     conn,
     session_id: str | None,
@@ -1175,6 +1183,10 @@ def run_extraction(
         for draft in drafts:
             dedup_result = dedup(conn, draft)
             score, breakdown = score_confidence(draft, dedup_result)
+            # Decision 0ec99bc0: archaeology admission must not depend on the run-date
+            # accepted-outcome boost, so keep the exact score before outcome feedback.
+            # The contradicted penalty still applies; the boost only raises the stored score.
+            pre_feedback_score = score
             if extraction_weights.outcome_feedback_enabled and draft.files:
                 stats = get_file_outcome_stats(
                     conn,
@@ -1189,8 +1201,12 @@ def run_extraction(
                     boost=extraction_weights.accepted_boost_amount,
                     boost_threshold=extraction_weights.accepted_boost_threshold,
                 )
-            if score < min_confidence:
+            admission_score = score
+            if draft.source_type == "archaeology" and breakdown.get("outcome_feedback", {}).get("boost_applied"):
+                admission_score = pre_feedback_score
+            if admission_score < min_confidence:
                 outcome.low_confidence_skipped += 1
+                _record_dropped_draft(conn, draft, score, admission_score, breakdown, min_confidence)
                 continue
             persist_result = persist_candidate(conn, draft, score, breakdown, dedup_result)
             if persist_result.inserted:
