@@ -1252,7 +1252,7 @@ def doctor(
     codex_cfg_path = _codex_user_config_path()
     try:
         codex_cfg: dict | None = _read_toml_file(codex_cfg_path)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as exc:
         codex_cfg = None
         warnings.append(f"Cannot read ~/.codex/config.toml: {exc}")
     else:

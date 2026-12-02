@@ -1234,12 +1234,13 @@ class TestCodexIntegration:
         if warned:
             assert 'env_vars = ["EC_BACKEND_CALL"]' in result.output
 
+    @pytest.mark.parametrize("content", [b"[mcp_servers.entirecontext\n", b'a = "\xff"\n'])
     @patch("entirecontext.core.project.find_git_root")
-    def test_doctor_reports_unreadable_codex_config(self, mock_git_root, ec_repo, monkeypatch):
+    def test_doctor_reports_unreadable_codex_config(self, mock_git_root, ec_repo, monkeypatch, content):
         mock_git_root.return_value = str(ec_repo)
         fake_home = _setup_fake_home_with_mcp(ec_repo, monkeypatch)
         (fake_home / ".codex").mkdir()
-        (fake_home / ".codex" / "config.toml").write_text("[mcp_servers.entirecontext\n", encoding="utf-8")
+        (fake_home / ".codex" / "config.toml").write_bytes(content)
 
         result = runner.invoke(app, ["doctor"])
 
