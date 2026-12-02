@@ -1211,17 +1211,23 @@ class TestCodexIntegration:
         assert "codex" in result.output.lower()
 
     @pytest.mark.parametrize(
-        ("codex_config", "warned"),
+        ("codex_config", "hint"),
         [
-            ('[mcp_servers.entirecontext]\ncommand = "ec"\nargs = ["mcp", "serve"]\n', True),
-            ('[mcp_servers.entirecontext]\ncommand = "ec"\nenv_vars = ["OTHER"]\n', True),
-            ('[mcp_servers.entirecontext]\ncommand = "ec"\nenv_vars = ["OTHER", "EC_BACKEND_CALL"]\n', False),
-            ('[mcp_servers.other]\ncommand = "x"\n', False),
-            ('notify = ["python", "hook.py"]\n', False),
+            (
+                '[mcp_servers.entirecontext]\ncommand = "ec"\nargs = ["mcp", "serve"]\n',
+                'Add env_vars = ["EC_BACKEND_CALL"] to [mcp_servers.entirecontext]',
+            ),
+            (
+                '[mcp_servers.entirecontext]\ncommand = "ec"\nenv_vars = ["OTHER"]\n',
+                'Add "EC_BACKEND_CALL" to the existing env_vars in [mcp_servers.entirecontext]',
+            ),
+            ('[mcp_servers.entirecontext]\ncommand = "ec"\nenv_vars = ["OTHER", "EC_BACKEND_CALL"]\n', None),
+            ('[mcp_servers.other]\ncommand = "x"\n', None),
+            ('notify = ["python", "hook.py"]\n', None),
         ],
     )
     @patch("entirecontext.core.project.find_git_root")
-    def test_doctor_checks_codex_mcp_env_vars(self, mock_git_root, ec_repo, monkeypatch, codex_config, warned):
+    def test_doctor_checks_codex_mcp_env_vars(self, mock_git_root, ec_repo, monkeypatch, codex_config, hint):
         mock_git_root.return_value = str(ec_repo)
         fake_home = _setup_fake_home_with_mcp(ec_repo, monkeypatch)
         (fake_home / ".codex").mkdir()
@@ -1230,9 +1236,11 @@ class TestCodexIntegration:
         result = runner.invoke(app, ["doctor"])
 
         assert result.exit_code == 0, result.output
-        assert ("EC_BACKEND_CALL" in result.output) is warned
-        if warned:
-            assert 'env_vars = ["EC_BACKEND_CALL"]' in result.output
+        output = " ".join(result.output.split())
+        if hint is None:
+            assert "EC_BACKEND_CALL" not in output
+        else:
+            assert hint in output
 
     @pytest.mark.parametrize("content", [b"[mcp_servers.entirecontext\n", b'a = "\xff"\n'])
     @patch("entirecontext.core.project.find_git_root")

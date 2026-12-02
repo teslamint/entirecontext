@@ -1261,9 +1261,14 @@ def doctor(
         env_vars = ec_server.get("env_vars") if isinstance(ec_server, dict) else None
         # Codex passes only listed variables to MCP servers; without this one, backend calls record into user sessions.
         if isinstance(ec_server, dict) and not (isinstance(env_vars, list) and "EC_BACKEND_CALL" in env_vars):
+            # TOML rejects a second env_vars key, so name the existing list when there is one.
+            fix = (
+                'Add env_vars = ["EC_BACKEND_CALL"] to [mcp_servers.entirecontext]'
+                if env_vars is None
+                else 'Add "EC_BACKEND_CALL" to the existing env_vars in [mcp_servers.entirecontext]'
+            )
             warnings.append(
-                "Codex MCP server 'entirecontext' does not pass EC_BACKEND_CALL. "
-                'Add env_vars = ["EC_BACKEND_CALL"] to [mcp_servers.entirecontext] in ~/.codex/config.toml.'
+                f"Codex MCP server 'entirecontext' does not pass EC_BACKEND_CALL. {fix} in ~/.codex/config.toml."
             )
 
     if agent in {"codex", "both"}:
