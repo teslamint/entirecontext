@@ -435,7 +435,7 @@ Maturity at release: 76 (`applied_context_rate` 4.0%, 8/199 ended sessions; `les
 
 Target for the carry-forwards of the [v0.19.0 release retro](docs/retros/2026-12-02-v0190-release-retro.md).
 
-- [ ] **Contract test for schema-version mentions in the project manual** — the manual's data-model row said "Schema v14" from 2026-07-06 until the v0.19.0 release, across schema v15–v22. The release bump, a grep, and a Codex release review missed it; CodeRabbit found it on #313. `tests/test_contract_sync.py` checks `SCHEMA_VERSION` only against the CHANGELOG. Done when a contract test checks every current-schema mention in `docs/entirecontext-project-manual.md` against `SCHEMA_VERSION`, fails if any such mention is stale, and passes with the current manual; historical migration references stay valid. _(process, P3)_
+- [x] **Contract test for schema-version mentions in the project manual** — the manual's data-model row said "Schema v14" from 2026-07-06 until the v0.19.0 release, across schema v15–v22. The release bump, a grep, and a Codex release review missed it; CodeRabbit found it on #313. `tests/test_contract_sync.py` checks `SCHEMA_VERSION` only against the CHANGELOG. Done when a contract test checks every current-schema mention in `docs/entirecontext-project-manual.md` against `SCHEMA_VERSION`, fails if any such mention is stale, and passes with the current manual; historical migration references stay valid. `test_schema_version_in_manual` now checks the four current mentions (lines 82, 436, 961, 966) and fails on any other version; `test_manual_schema_mentions_skip_migration_references` shows that migration file names and "migration vNN" do not match. _(process, P3)_
 
 ## v1.0 — Loop Completes Autonomously
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `tests/test_contract_sync.py` checks every current-schema mention in `docs/entirecontext-project-manual.md` against `SCHEMA_VERSION`. Before, only the CHANGELOG was checked, and a "Schema v14" row stayed in the manual across schema v15–v22. (#315)
+
 ## [0.19.0] - 2026-12-02
 
 EC's own LLM backend calls are no longer captured as sessions, `ec doctor` checks the Codex MCP setting this needs, and Plan validation runs in CI. Dogfooding maturity at release: 76/100 (`applied_context_rate` 4.0%, `lesson_reuse_rate` 22%).
