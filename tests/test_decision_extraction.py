@@ -151,6 +151,61 @@ class TestDedupAbsoluteSimilarity:
         assert dedup(ec_db, near).score_vs_decisions > 0.5
         assert dedup(ec_db, far).score_vs_decisions < dedup(ec_db, near).score_vs_decisions
 
+    def test_paraphrased_duplicate_takes_the_full_penalty(self, ec_db):
+        """A reworded title of an existing decision must not escape as a weak overlap."""
+        from entirecontext.core.decision_extraction import dedup
+
+        create_decision(ec_db, title="Hybrid keyword and LLM extraction on SessionEnd", rationale="seed")
+        draft = _mock_draft("archaeology")
+        draft.title = "Hybrid keyword then LLM pipeline for SessionEnd extraction"
+        assert dedup(ec_db, draft).score_vs_decisions == 1.0
+
+    def test_paraphrased_duplicate_of_decision_and_candidate_is_dropped(self, ec_db):
+        from unittest.mock import patch
+
+        from entirecontext.core.decision_extraction import run_extraction
+
+        create_decision(ec_db, title="Hybrid keyword and LLM extraction on SessionEnd", rationale="seed")
+        pending = _mock_draft("archaeology")
+        pending.title = "Hybrid keyword plus LLM extraction for SessionEnd"
+        pending.session_id = None
+        seeded = persist_candidate(ec_db, pending, 0.5, {}, DedupResult(dedup_key=compute_dedup_key(pending.title)))
+        assert seeded.inserted
+
+        bundle = SignalBundle(
+            source_type="archaeology",
+            source_id="commit-dup1",
+            session_id=None,
+            checkpoint_id=None,
+            assessment_id=None,
+            text_blocks=["diff"],
+            files=["hooks.py"],
+        )
+        response = json.dumps(
+            [
+                {
+                    "title": "Hybrid keyword then LLM pipeline for SessionEnd extraction",
+                    "rationale": "keyword filter first keeps LLM calls cheap on most sessions",
+                    "rejected_alternatives": ["LLM on every session"],
+                }
+            ]
+        )
+        with patch("entirecontext.core.decision_extraction.call_extraction_llm", return_value=response):
+            outcome = run_extraction(ec_db, None, "/tmp/fake", bundles=[bundle], min_confidence=0.35)
+        assert outcome.candidates_inserted == 0
+        assert outcome.low_confidence_skipped == 1
+
+    def test_hangul_words_count_toward_similarity(self, ec_db):
+        """Korean words must count, or titles that share only an identifier look like full duplicates."""
+        from entirecontext.core.decision_extraction import dedup
+
+        create_decision(ec_db, title="v0.9.3 retro: auto_extract default true를 v1.0으로 이연", rationale="seed")
+        draft = _mock_draft("archaeology")
+        draft.title = "auto_extract 기본값을 true로 전환"
+        result = dedup(ec_db, draft)
+        assert result.similar_decision_id is not None
+        assert result.score_vs_decisions < 1.0
+
 
 # ---------------------------------------------------------------------------
 # Unit tests — confidence scoring
@@ -648,6 +703,8 @@ class TestConfidenceThreshold:
             ).fetchone()["metadata"]
         )
         assert meta["breakdown"]["outcome_feedback"]["boost_applied"] is True
+        assert meta["confidence"] == pytest.approx(0.35)
+        assert meta["admission_confidence"] == pytest.approx(0.25)
 
 
 # ---------------------------------------------------------------------------

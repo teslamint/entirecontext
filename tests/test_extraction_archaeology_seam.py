@@ -93,4 +93,5 @@ def test_dropped_draft_records_its_score_and_penalties(ec_db):
     assert meta["source_id"] == "commit-dropped1"
     assert meta["min_confidence"] == 0.99
     assert meta["confidence"] == meta["breakdown"]["final"]
+    assert meta["admission_confidence"] == meta["confidence"]
     assert set(meta["breakdown"]["penalties"]) == {"vs_decisions", "vs_candidates"}

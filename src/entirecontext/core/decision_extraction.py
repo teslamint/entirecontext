@@ -208,11 +208,14 @@ def _title_tokens(title: str) -> set[str]:
         return set()
     parts = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?=[A-Z][a-z]|\b)|[a-z]+", title)
     words = re.findall(r"[a-zA-Z_][a-zA-Z0-9_]{2,}", title)
-    return {
+    tokens = {
         t
         for t in {tok.lower() for tok in parts + words}
         if len(t) >= 3 and t not in _CODE_STOPWORDS_TITLE and not re.fullmatch(r"[0-9a-f]+", t)
     }
+    # Hangul words (two syllables or more), so Korean titles that share one identifier are not equal.
+    tokens.update(t for t in re.findall(r"[\uac00-\ud7a3]+", title) if len(t) >= 2)
+    return tokens
 
 
 def _tokenize_title_for_fts(title: str, max_tokens: int = 10) -> str | None:
@@ -676,12 +679,19 @@ def parse_llm_response(raw: str, bundle: SignalBundle) -> list[CandidateDraft]:
 # ---------------------------------------------------------------------------
 
 
-def _closest_title(title_tokens: set[str], rows: list[Any]) -> tuple[float, Any]:
-    """Return the highest title-token Jaccard similarity among FTS hits and its rowid.
+# Title-word Jaccard at or above this value counts as a full duplicate. On the
+# July 2026 archaeology pairs, clear paraphrases scored 0.67-0.73 and unrelated
+# nearest titles mostly 0.0-0.2; a title alone cannot separate the 0.3-0.5 band.
+_DEDUP_FULL_SIMILARITY = 0.5
 
-    The score is absolute: it does not depend on how many other rows matched,
-    so a weak overlap stays weak in a large corpus and an identical title is 1.0.
-    Ties keep the earlier (better bm25) row.
+
+def _closest_title(title_tokens: set[str], rows: list[Any]) -> tuple[float, Any]:
+    """Return the dedup score of the closest FTS hit and its rowid.
+
+    The score is title-word Jaccard scaled so ``_DEDUP_FULL_SIMILARITY`` and
+    above give 1.0. It is absolute: it does not depend on how many other rows
+    matched, so a weak overlap stays weak in a large corpus. Ties keep the
+    earlier (better bm25) row.
     """
     best_score, best_rowid = 0.0, None
     for row in rows:
@@ -690,7 +700,7 @@ def _closest_title(title_tokens: set[str], rows: list[Any]) -> tuple[float, Any]
         score = len(title_tokens & other) / len(union) if union else 0.0
         if best_rowid is None or score > best_score:
             best_score, best_rowid = score, row["rowid"]
-    return best_score, best_rowid
+    return min(1.0, best_score / _DEDUP_FULL_SIMILARITY), best_rowid
 
 
 def dedup(conn, draft: CandidateDraft) -> DedupResult:
@@ -1086,7 +1096,12 @@ class ExtractionOutcome:
 
 
 def _record_dropped_draft(
-    conn, draft: CandidateDraft, score: float, breakdown: dict[str, Any], min_confidence: float
+    conn,
+    draft: CandidateDraft,
+    score: float,
+    admission_score: float,
+    breakdown: dict[str, Any],
+    min_confidence: float,
 ) -> None:
     """Keep the score of a draft below ``min_confidence`` so yield can be measured.
 
@@ -1106,6 +1121,7 @@ def _record_dropped_draft(
             metadata={
                 "source_id": draft.source_id,
                 "confidence": round(score, 4),
+                "admission_confidence": round(admission_score, 4),
                 "min_confidence": min_confidence,
                 "breakdown": breakdown,
             },
@@ -1194,7 +1210,7 @@ def run_extraction(
                 admission_score = breakdown["final_before_outcome_feedback"]
             if admission_score < min_confidence:
                 outcome.low_confidence_skipped += 1
-                _record_dropped_draft(conn, draft, score, breakdown, min_confidence)
+                _record_dropped_draft(conn, draft, score, admission_score, breakdown, min_confidence)
                 continue
             persist_result = persist_candidate(conn, draft, score, breakdown, dedup_result)
             if persist_result.inserted:
