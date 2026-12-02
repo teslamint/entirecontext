@@ -1249,13 +1249,28 @@ def doctor(
             if not ec_hooks_found:
                 warnings.append("EntireContext hooks not installed. Run 'ec enable'.")
 
+    codex_cfg_path = _codex_user_config_path()
+    try:
+        codex_cfg: dict | None = _read_toml_file(codex_cfg_path)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        codex_cfg = None
+        warnings.append(f"Cannot read ~/.codex/config.toml: {exc}")
+    else:
+        servers = codex_cfg.get("mcp_servers")
+        ec_server = servers.get("entirecontext") if isinstance(servers, dict) else None
+        env_vars = ec_server.get("env_vars") if isinstance(ec_server, dict) else None
+        # Codex passes only listed variables to MCP servers; without this one, backend calls record into user sessions.
+        if isinstance(ec_server, dict) and not (isinstance(env_vars, list) and "EC_BACKEND_CALL" in env_vars):
+            warnings.append(
+                "Codex MCP server 'entirecontext' does not pass EC_BACKEND_CALL. "
+                'Add env_vars = ["EC_BACKEND_CALL"] to [mcp_servers.entirecontext] in ~/.codex/config.toml.'
+            )
+
     if agent in {"codex", "both"}:
-        codex_cfg_path = _codex_user_config_path()
         if not codex_cfg_path.exists():
             warnings.append("No ~/.codex/config.toml found. Run 'ec enable --agent codex'.")
-        else:
-            cfg = _read_toml_file(codex_cfg_path)
-            notify = cfg.get("notify")
+        elif codex_cfg is not None:
+            notify = codex_cfg.get("notify")
             if not (isinstance(notify, list) and all(isinstance(x, str) for x in notify)):
                 warnings.append("Codex notify not configured. Run 'ec enable --agent codex'.")
             elif not _is_ec_codex_notify_command(notify):

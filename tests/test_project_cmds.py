@@ -1210,6 +1210,42 @@ class TestCodexIntegration:
         result = runner.invoke(app, ["doctor", "--agent", "codex"])
         assert "codex" in result.output.lower()
 
+    @pytest.mark.parametrize(
+        ("codex_config", "warned"),
+        [
+            ('[mcp_servers.entirecontext]\ncommand = "ec"\nargs = ["mcp", "serve"]\n', True),
+            ('[mcp_servers.entirecontext]\ncommand = "ec"\nenv_vars = ["OTHER"]\n', True),
+            ('[mcp_servers.entirecontext]\ncommand = "ec"\nenv_vars = ["OTHER", "EC_BACKEND_CALL"]\n', False),
+            ('[mcp_servers.other]\ncommand = "x"\n', False),
+            ('notify = ["python", "hook.py"]\n', False),
+        ],
+    )
+    @patch("entirecontext.core.project.find_git_root")
+    def test_doctor_checks_codex_mcp_env_vars(self, mock_git_root, ec_repo, monkeypatch, codex_config, warned):
+        mock_git_root.return_value = str(ec_repo)
+        fake_home = _setup_fake_home_with_mcp(ec_repo, monkeypatch)
+        (fake_home / ".codex").mkdir()
+        (fake_home / ".codex" / "config.toml").write_text(codex_config, encoding="utf-8")
+
+        result = runner.invoke(app, ["doctor"])
+
+        assert result.exit_code == 0, result.output
+        assert ("EC_BACKEND_CALL" in result.output) is warned
+        if warned:
+            assert 'env_vars = ["EC_BACKEND_CALL"]' in result.output
+
+    @patch("entirecontext.core.project.find_git_root")
+    def test_doctor_reports_unreadable_codex_config(self, mock_git_root, ec_repo, monkeypatch):
+        mock_git_root.return_value = str(ec_repo)
+        fake_home = _setup_fake_home_with_mcp(ec_repo, monkeypatch)
+        (fake_home / ".codex").mkdir()
+        (fake_home / ".codex" / "config.toml").write_text("[mcp_servers.entirecontext\n", encoding="utf-8")
+
+        result = runner.invoke(app, ["doctor"])
+
+        assert result.exit_code == 0, result.output
+        assert "Cannot read ~/.codex/config.toml" in result.output
+
 
 class TestInitInstallsIntegrations:
     """ec init installs hooks by default; --no-hooks opts out."""
