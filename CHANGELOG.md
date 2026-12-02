@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-02
+
+EC's own LLM backend calls are no longer captured as sessions, `ec doctor` checks the Codex MCP setting this needs, and Plan validation runs in CI. Dogfooding maturity at release: 76/100 (`applied_context_rate` 4.0%, `lesson_reuse_rate` 22%).
+
 ### Added
 
 - `ec doctor` warns when the `[mcp_servers.entirecontext]` entry in `~/.codex/config.toml` does not list `EC_BACKEND_CALL` in `env_vars`. Without it, EC MCP tools that a Codex backend call uses record rows against the user's open session. The check runs for every `--agent` value, because the MCP entry is separate from Codex capture. `ec doctor` also reports a `~/.codex/config.toml` that it cannot read, instead of stopping with a traceback. (#312)
