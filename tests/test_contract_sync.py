@@ -1,7 +1,7 @@
 """Contract-sync tests — prevent code/doc drift on public surface area.
 
 v0.2.0 retrospective finding #2 ('contract drift tax') identified doc/code
-mismatches as a dominant source of review churn. This file guards four
+mismatches as a dominant source of review churn. This file guards five
 surfaces:
 
   1. ``mcp/server.py`` ``__all__`` <-> ``register_tools()`` actual registrations
@@ -9,6 +9,7 @@ surfaces:
      (bidirectional: catches both missing rows and stale rows)
   3. ``hooks/decision_hooks`` fallback filename constants <-> README
   4. ``db/schema.SCHEMA_VERSION`` <-> ``CHANGELOG.md`` (paragraph-scoped)
+  5. ``db/schema.SCHEMA_VERSION`` <-> current-schema mentions in the project manual
 
 REPLACES ``tests/test_mcp_registration.py``, whose hardcoded expected set
 silently drifted — its registration loop omitted ``tools.decision_candidates``
@@ -33,6 +34,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 README = REPO_ROOT / "README.md"
 CHANGELOG = REPO_ROOT / "CHANGELOG.md"
+MANUAL = REPO_ROOT / "docs" / "entirecontext-project-manual.md"
 SERVER_PY = REPO_ROOT / "src" / "entirecontext" / "mcp" / "server.py"
 
 
@@ -186,3 +188,35 @@ def test_schema_version_in_changelog() -> None:
         f"CHANGELOG has no paragraph containing both 'schema' and {version_tag!r} "
         f"as a whole word. Add a CHANGELOG entry describing the schema bump to v{SCHEMA_VERSION}."
     )
+
+
+# Current-schema phrasings: "schema version is **22**" and "Schema v22".
+# Migration references ("migrations/v022.py", "migration v15") do not match.
+_MANUAL_SCHEMA_MENTION = re.compile(r"\bschema (?:version is \*\*(\d+)\*\*|v(\d+)\b)", re.IGNORECASE)
+
+
+def _manual_schema_mentions(text: str) -> list[tuple[int, int]]:
+    """Return ``(line_number, version)`` for each current-schema mention in ``text``."""
+    return [
+        (lineno, int(match.group(1) or match.group(2)))
+        for lineno, line in enumerate(text.splitlines(), start=1)
+        for match in _MANUAL_SCHEMA_MENTION.finditer(line)
+    ]
+
+
+def test_schema_version_in_manual() -> None:
+    """Every current-schema mention in the project manual must equal ``SCHEMA_VERSION``.
+
+    The manual's data-model row said "Schema v14" across schema v15-v22
+    until the v0.19.0 release; no test read the manual."""
+    from entirecontext.db.schema import SCHEMA_VERSION
+
+    mentions = _manual_schema_mentions(MANUAL.read_text(encoding="utf-8"))
+    assert mentions, f"{MANUAL.name} has no current-schema mention; update the pattern if the wording changed."
+    stale = [f"line {lineno}: schema {version}" for lineno, version in mentions if version != SCHEMA_VERSION]
+    assert not stale, f"{MANUAL.name} names a schema other than v{SCHEMA_VERSION}:\n  " + "\n  ".join(stale)
+
+
+def test_manual_schema_mentions_skip_migration_references() -> None:
+    text = "Schema v14 row.\nThe local schema version is **9**.\nSee `db/migrations/v022.py` and migration v15."
+    assert _manual_schema_mentions(text) == [(1, 14), (2, 9)]

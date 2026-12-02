@@ -983,6 +983,7 @@ Version and schema drift have been a repeated risk. When releasing or changing s
 2. README Available Tools entries against MCP exports, bidirectionally.
 3. Decision-hook fallback filenames against README documentation.
 4. Current `SCHEMA_VERSION` against a schema-related changelog paragraph.
+5. Current `SCHEMA_VERSION` against every current-schema mention in this manual ("schema version is **N**", "Schema vN").
 
 These are not full documentation tests. They are targeted drift guards for surfaces that have drifted before.
 
