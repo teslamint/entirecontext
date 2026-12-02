@@ -431,6 +431,12 @@ Maturity at release: 76 (`applied_context_rate` 4.0%, 8/199 ended sessions; `les
 
 - [x] **`ec doctor` checks the Codex MCP `env_vars` entry** — Codex passes `EC_BACKEND_CALL` to the `entirecontext` MCP server only when `[mcp_servers.entirecontext]` in `~/.codex/config.toml` lists it in `env_vars` (#306). EC does not write or check that entry. Done when `ec doctor` warns when a Codex `entirecontext` entry lacks it, with a test. From the [backend-call capture retro](docs/retros/2026-12-01-skip-backend-session-capture-retro.md). `ec doctor` now warns for an `entirecontext` entry without `EC_BACKEND_CALL` in `env_vars`, for every `--agent` value, and reports an unreadable `~/.codex/config.toml`; `tests/test_project_cmds.py` covers both. _(edge-case, P3)_
 
+## v0.20.0 — Next Release (Planned)
+
+Target for the carry-forwards of the [v0.19.0 release retro](docs/retros/2026-12-02-v0190-release-retro.md).
+
+- [ ] **Contract test for schema-version mentions in the project manual** — the manual's data-model row said "Schema v14" from 2026-07-06 until the v0.19.0 release, across schema v15–v22. The release bump, a grep, and a Codex release review missed it; CodeRabbit found it on #313. `tests/test_contract_sync.py` checks `SCHEMA_VERSION` only against the CHANGELOG. Done when a contract test checks every current-schema mention in `docs/entirecontext-project-manual.md` against `SCHEMA_VERSION`, fails if any such mention is stale, and passes with the current manual; historical migration references stay valid. _(process, P3)_
+
 ## v1.0 — Loop Completes Autonomously
 
 Qualitative gate: the `capture→distill→retrieve→intervene→outcome` loop completes without human intervention and is repeatably observable across sessions.
