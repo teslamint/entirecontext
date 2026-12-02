@@ -197,7 +197,7 @@ args = ["mcp", "serve"]
 env_vars = ["EC_BACKEND_CALL"]
 ```
 
-Without that line, an EC MCP tool that a Codex backend call uses records its rows against the user's open session.
+Without that line, an EC MCP tool that a Codex backend call uses records its rows against the user's open session. `ec doctor` warns when an `entirecontext` entry exists in `~/.codex/config.toml` without `EC_BACKEND_CALL` in `env_vars`.
 
 Exit codes:
 

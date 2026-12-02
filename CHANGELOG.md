@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ec doctor` warns when the `[mcp_servers.entirecontext]` entry in `~/.codex/config.toml` does not list `EC_BACKEND_CALL` in `env_vars`. Without it, EC MCP tools that a Codex backend call uses record rows against the user's open session. The check runs for every `--agent` value, because the MCP entry is separate from Codex capture. `ec doctor` also reports a `~/.codex/config.toml` that it cannot read, instead of stopping with a traceback. (#312)
+
 ### Fixed
 
 - EC no longer records its own LLM backend calls as sessions. Before, the Claude CLI and Codex CLI calls for assessments, decision extraction, and intent summaries ran this repository's hooks, so each call became a one-turn session. `CLIBackend` now sets `EC_BACKEND_CALL=1` in the child process, and the hooks skip capture when it is set. Codex notify still forwards the event to the upstream notify command. Such a call owns no session. Searches, selections, context applications, and decision outcomes it records through the CLI or an MCP tool are stored with no session, even when the call passes a session ID; `ec checkpoint create` and `ec event link` refuse to run in it. Codex passes the marker to an MCP server only when its entry lists it: add `env_vars = ["EC_BACKEND_CALL"]` to `[mcp_servers.entirecontext]` in `~/.codex/config.toml`. Schema v22 adds `sessions.backend_call` and marks the existing backend-call sessions. A session is marked when its only turn starts with one of the six EC backend prompts and contains the backend prompt separator. No row is deleted.
