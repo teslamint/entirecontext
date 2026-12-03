@@ -85,9 +85,14 @@ Reference:
 - `decisions`, `decision_commits`, `decision_checkpoints`, `decision_files`, `decision_file_lineage`, `decision_file_lineage_suppressions`, `decision_file_lineage_state`, `decision_file_lineage_worktree_state`, `decision_assessments`, `decision_outcomes`
 - `retrieval_events`, `retrieval_selections`, `context_applications`
 - `operation_events`, `decision_candidates`
+- `verdict_samples`, `verdict_adjudications`
 - `sync_metadata`
 
 `sessions.backend_call` (schema v22) is 1 for a session that is one of EC's own LLM backend calls. Schema v22 marks the sessions recorded before the capture fix. A session is marked when its only turn starts with one of the six EC backend prompts and contains the `CLIBackend` prompt separator. New backend calls are not recorded (see 4.3). No row is deleted.
+
+`context_applications.provenance` and `decision_outcomes.provenance` (schema v23) record which path wrote the row: `manual`, `session_end`, `backfill`, or `system`. Public CLI and MCP writes always store `manual`, whatever the note says. SessionEnd inference stores `session_end`. `ec session backfill-applied` stores `backfill`. The `replaced` outcome that `ec decision supersede` writes stores `system`. Rows recorded before v23 are `manual`.
+
+`verdict_samples` stores each blinded sample that `ec checkpoint verdict-sample` draws. `verdict_adjudications` stores at most one independent verdict per rule-based assessment (schema v23). See ADR 0026.
 
 ### 3.2 Search indexes `[Implemented]`
 
@@ -107,14 +112,15 @@ Reference:
 Validated command set (from `ec --help`, 2026-06-20):
 
 - Top-level commands: `init`, `enable`, `disable`, `status`, `config`, `doctor`, `search`, `sync`, `pull`, `rewind`, `blame`, `index`, `import`, `graph`, `ast-search`, `dashboard`, `compact`
-- Groups: `session`, `hook`, `checkpoint`, `repo`, `event`, `mcp`, `futures`, `purge`, `context`, `decision`
+- Groups: `session`, `hook`, `checkpoint`, `repo`, `event`, `mcp`, `futures`, `purge`, `context`, `decision`, `maturity`
 
 ### Key command groups
 
 - `ec session`: `list`, `show`, `current`, `export`, `consolidate`, `graph`, `activate`, `backfill-ended-at`, `backfill-applied`
-- `ec checkpoint`: `create`, `list`, `show`, `diff`, `assess-accuracy`
+- `ec checkpoint`: `create`, `list`, `show`, `diff`, `assess-accuracy`, `verdict-sample`, `verdict-adjudicate`
 - `ec decision`: `create`, `list`, `show`, `rejected-alternatives`, `link`, `stale`, `outcome`, `update`, `supersede`, `unlink`, `search`, `chain`, `stale-all`, `extract-candidates`, `extract-from-session`, `surface-prompt`, `candidates`, `alternatives`
 - `ec context`: `select`, `apply`
+- `ec maturity`: `verify-stable`
 - `ec futures`: `assess`, `list`, `feedback`, `lessons`, `enrich-backlog`, `relate`, `relationships`, `unrelate`, `trend`, `report`, `tidy-pr`, `worker-status`, `worker-stop`, `worker-launch`
 - `ec purge`: `session`, `turn`, `match`
 - `ec mcp`: `serve`
@@ -330,6 +336,22 @@ The `model_name` column stores the resolved value. This value is empty when the 
 Both backends accept only numeric loopback HTTP, an explicit port, and the exact `/v1` path. They send no proxy requests and follow no redirects. They never read cloud API credentials. Each call times out after 120 seconds, and a response larger than 1 MiB is rejected. Batch enrichment sends a strict JSON schema for the response. Other callers get plain text.
 
 For `ec futures assess`, pass `--backend ollama` or `--backend omlx --model MODEL_ID`. This command ignores `futures.default_backend` and defaults to `openai`. For background and backlog enrichment, set `futures.default_backend`, and for `omlx` also set `futures.default_model`. Existing defaults do not change.
+
+### 7.1.1 Stable gate `[Implemented]`
+
+`ec maturity verify-stable --since ISO --evidence-out PATH [--repo PATH]` checks the stable gate of EC decision `47995ee2`. It exits 0 when every threshold passes, 1 when one fails, and 2 for a usage error. It writes `stable-gate/v1` JSON and changes no database rows.
+
+| Threshold | Target | Source |
+|---|---|---|
+| Maturity score | ≥ 75 | `ec dashboard`, no time filter |
+| `applied_context_rate` | ≥ 10% | `ec dashboard`, no time filter |
+| `lesson_reuse_rate` | ≥ 20% | `ec dashboard`, no time filter |
+| Independent adjudications | ≥ 30 | `verdict_adjudications` |
+| Qualifying sessions | ≥ 5 | sessions started at or after `--since` |
+
+A qualifying session has ended, is not a backend call, and has a turn and an assessment. One retrieval selection of the session must link to a `session_end` application and a `session_end` outcome of the same session.
+
+`ec checkpoint verdict-sample --size N --seed N` draws a sample of rule-based assessments that have no adjudication. Each verdict class with rows gets a slot before the largest class fills the rest. The output shows assessment IDs and summaries, not verdicts. `ec checkpoint verdict-adjudicate SAMPLE_ID ASSESSMENT_ID VERDICT --kind human|model --adjudicator ID --rubric-version V` records one verdict. It rejects an unknown sample, an unlisted or already adjudicated assessment, and a model that adjudicates its own assessment. No command calls a model.
 
 ## 7.2 MCP exposure `[Implemented]`
 

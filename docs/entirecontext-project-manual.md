@@ -79,7 +79,7 @@ Treat these categories separately:
 
 At the time of this review, package metadata and runtime constants agree on version **0.20.0** (`pyproject.toml`, `src/entirecontext/__init__.py`).
 Project metadata and continuous integration (CI) support Python **3.12+**.
-The local schema version is **22** (`src/entirecontext/db/schema.py`).
+The local schema version is **23** (`src/entirecontext/db/schema.py`).
 
 This manual intentionally calls those facts drift-sensitive.
 If they change, update the package metadata, code constant, changelog/schema references, and docs together.
@@ -433,7 +433,7 @@ Users can disable it explicitly.
 
 ### 6.1 Schema version and SQLite posture
 
-The local schema version is **22** and the minimum SQLite version is **3.38.0+**. Schema definitions live in `src/entirecontext/db/schema.py`; migrations live under `src/entirecontext/db/migrations/`.
+The local schema version is **23** and the minimum SQLite version is **3.38.0+**. Schema definitions live in `src/entirecontext/db/schema.py`; migrations live under `src/entirecontext/db/migrations/`.
 
 ### 6.2 Table groups
 
@@ -577,7 +577,8 @@ Search commands can operate over turns/sessions and symbols. Graph/dashboard/bla
 
 ### 8.4 Checkpoints, rewind, events, and attribution
 
-- `ec checkpoint create/list/show/diff/assess-accuracy`
+- `ec checkpoint create/list/show/diff/assess-accuracy/verdict-sample/verdict-adjudicate`
+- `ec maturity verify-stable`
 - `ec rewind`
 - `ec event list/show/create/link`
 - `ec context select/apply`
@@ -586,6 +587,7 @@ Use checkpoints to preserve git-anchored state.
 Use events to group work.
 Use rewind to inspect checkpoint state.
 Use context telemetry to record retrieval use.
+Use `ec maturity verify-stable` to check whether the stable-status gate passes.
 
 ### 8.5 Decision memory
 
@@ -958,12 +960,12 @@ Version and schema drift have been a repeated risk. When releasing or changing s
 | Manual area | Major claims | Evidence sources |
 |---|---|---|
 | Product wedge and loop | Decision memory for coding agents; capture/distill/retrieve/intervene spine | `README.md`, `ROADMAP.md`, decision `629f4a79-61b5-46d5-8a22-8311bb83d1ae`. |
-| Version/runtime snapshot | Version 0.20.0, Python 3.12+, schema v22 | `pyproject.toml`, `src/entirecontext/__init__.py`, `src/entirecontext/db/schema.py`, `.github/workflows/ci.yml`. |
+| Version/runtime snapshot | Version 0.20.0, Python 3.12+, schema v23 | `pyproject.toml`, `src/entirecontext/__init__.py`, `src/entirecontext/db/schema.py`, `.github/workflows/ci.yml`. |
 | CLI registration | Root Typer app and command modules | `src/entirecontext/cli/__init__.py`, `src/entirecontext/cli/*_cmds.py`. |
 | Project setup commands | init/enable/disable/status/config/doctor/project merge-worktree | `src/entirecontext/cli/project_cmds.py`, `README.md`. |
 | MCP tool surface | 29 exported `ec_*` tools grouped by workflow | `src/entirecontext/mcp/server.py`, `src/entirecontext/mcp/tools/*.py`, `tests/test_contract_sync.py`, `README.md`. |
 | Hook lifecycle | SessionStart, UserPromptSubmit, Stop, PostToolUse, SessionEnd, PostCommit | `src/entirecontext/hooks/handler.py`, `session_lifecycle.py`, `turn_capture.py`, `decision_hooks.py`, `README.md`. |
-| Data model | Schema v22, table groups, FTS, candidates, retrieval telemetry | `src/entirecontext/db/schema.py`, `docs/spec.md`. |
+| Data model | Schema v23, table groups, FTS, candidates, retrieval telemetry | `src/entirecontext/db/schema.py`, `docs/spec.md`. |
 | Configuration | Defaults and merge order | `src/entirecontext/core/config.py`, `README.md`, `docs/spec.md`. |
 | Search and indexing | Regex/FTS/AST/semantic concepts | `src/entirecontext/core/search.py`, `embedding.py`, `ast_index.py`, MCP search tools. |
 | Decision lifecycle | Staleness, outcomes, supersession, candidates | `src/entirecontext/core/decisions.py`, `src/entirecontext/cli/decisions_cmds.py`, `src/entirecontext/mcp/tools/decisions.py`, `docs/decisions_outcomes.md`. |
