@@ -132,6 +132,11 @@ def _shape(conn, table: str):
     return sorted(columns), indexes, keys
 
 
+def _checks(conn, table: str) -> list[str]:
+    ddl = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone()[0]
+    return sorted(" ".join(m.split()) for m in re.findall(r"CHECK\s*\((?:[^()]|\([^()]*\))*\)", ddl))
+
+
 def test_fresh_schema_matches_migrated_v23(v22_db):
     apply_migrations(v22_db, 22, 23)
     fresh = get_memory_db()
@@ -139,5 +144,7 @@ def test_fresh_schema_matches_migrated_v23(v22_db):
         init_schema(fresh)
         for table in ("context_applications", "decision_outcomes", "verdict_samples", "verdict_adjudications"):
             assert _shape(fresh, table) == _shape(v22_db, table), table
+            # PRAGMAs do not report CHECK constraints; compare them from the stored DDL.
+            assert _checks(fresh, table) == _checks(v22_db, table), table
     finally:
         fresh.close()

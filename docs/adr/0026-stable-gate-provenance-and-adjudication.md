@@ -18,7 +18,7 @@ Schema v23 adds a `provenance` column to `context_applications` and `decision_ou
 
 Schema v23 also adds `verdict_samples` and `verdict_adjudications`. `ec checkpoint verdict-sample` stores each sample. `ec checkpoint verdict-adjudicate` is the only write path. It accepts an assessment only when a stored sample lists it, and it allows one adjudication per assessment. It rejects a model adjudicator whose ID equals the assessment's `model_name`. No sample output or error message shows the rule-based verdict.
 
-`ec maturity verify-stable` checks the gate and writes `stable-gate/v1` JSON. A session counts when it started at or after `--since`, has ended, is not an EC backend call, and has a turn and an assessment. One retrieval selection of the session must also link to a `session_end` application and a `session_end` outcome of the same session. The rate thresholds use the dashboard formulas without a time filter. The verifier inserts, updates, and deletes no rows.
+`ec maturity verify-stable` checks the gate and writes `stable-gate/v1` JSON to a new file; it refuses an existing path. A session counts when it started at or after `--since`, has ended, is not an EC backend call, and has a turn and an assessment. One retrieval selection of the session must also link to a `session_end` application and a `session_end` outcome for the selection's decision. The rate thresholds use the dashboard formulas without a time filter. The command applies pending migrations when it opens an older database. After that, it reads every count in one read transaction and inserts, updates, and deletes no rows.
 
 Rejected options:
 

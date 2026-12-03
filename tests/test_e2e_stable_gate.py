@@ -579,3 +579,64 @@ def test_verifier_is_read_only(ec_repo, ec_db, tmp_path, monkeypatch):
     assert [p.name for p in evidence.parent.iterdir()] == ["gate.json"]
     assert json.loads(evidence.read_text(encoding="utf-8"))["passed"] is False
     assert ec_db.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 23
+
+
+def test_verifier_reads_one_snapshot(ec_repo, ec_db, monkeypatch):
+    """A row another process commits while the gate runs must not reach any later count of the same run."""
+    import entirecontext.core.maturity as maturity
+    from entirecontext.db import get_db
+
+    _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    real_stats = maturity.get_dashboard_stats
+
+    def stats_then_concurrent_write(conn):
+        stats = real_stats(conn)
+        other = get_db(str(ec_repo))  # another writer, as a SessionEnd hook would be
+        try:
+            _adjudicate_all(other, 3)
+        finally:
+            other.close()
+        return stats
+
+    monkeypatch.setattr(maturity, "get_dashboard_stats", stats_then_concurrent_write)
+    result = maturity.verify_stable(ec_db, since=SINCE, repo_path=str(ec_repo))
+    assert result["adjudication"]["count"] == 0  # read in the snapshot taken before the write
+    assert ec_db.execute("SELECT COUNT(*) FROM verdict_adjudications").fetchone()[0] == 3  # committed afterwards
+
+
+def test_verify_stable_refuses_existing_evidence_and_uninitialized_repo(ec_repo, ec_db, tmp_path, monkeypatch):
+    monkeypatch.chdir(ec_repo)
+    runner = CliRunner()
+    db_path = ec_repo / ".entirecontext" / "db" / "local.db"
+    before = db_path.read_bytes()[:16]
+
+    # Pointing --evidence-out at an existing file (here the database itself) must not overwrite it.
+    for target in (db_path, tmp_path / "existing.json"):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            target.write_text("keep", encoding="utf-8")
+        result = runner.invoke(app, ["maturity", "verify-stable", "--since", SINCE, "--evidence-out", str(target)])
+        assert result.exit_code == 2, result.output
+    assert db_path.read_bytes()[:16] == before == b"SQLite format 3\x00"
+    assert (tmp_path / "existing.json").read_text(encoding="utf-8") == "keep"
+    assert ec_db.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 1
+
+    # A path with no initialized project is an error, not an empty database that fails the gate.
+    stray = tmp_path / "not-a-project"
+    stray.mkdir()
+    result = runner.invoke(
+        app,
+        [
+            "maturity",
+            "verify-stable",
+            "--repo",
+            str(stray),
+            "--since",
+            SINCE,
+            "--evidence-out",
+            str(tmp_path / "x.json"),
+        ],
+    )
+    assert result.exit_code == 2, result.output
+    assert not (stray / ".entirecontext").exists()
+    assert not (tmp_path / "x.json").exists()

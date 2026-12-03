@@ -69,7 +69,7 @@ Storage
 
 ## 3. Data Model
 
-Schema version: **22**.
+Schema version: **23**.
 Minimum SQLite version: **3.38.0+**.
 
 Reference:
@@ -339,7 +339,7 @@ For `ec futures assess`, pass `--backend ollama` or `--backend omlx --model MODE
 
 ### 7.1.1 Stable gate `[Implemented]`
 
-`ec maturity verify-stable --since ISO --evidence-out PATH [--repo PATH]` checks the stable gate of EC decision `47995ee2`. It exits 0 when every threshold passes, 1 when one fails, and 2 for a usage error. It writes `stable-gate/v1` JSON and changes no database rows.
+`ec maturity verify-stable --since ISO --evidence-out PATH [--repo PATH]` checks the stable gate of EC decision `47995ee2`. It exits 0 when every threshold passes, 1 when one fails, and 2 for a usage error. A usage error includes a path with no EntireContext project and an `--evidence-out` path that already exists. Like other `ec` commands, it first applies any pending schema migrations to an older database. After that, it reads all counts in one read transaction and changes no rows. It writes the `stable-gate/v1` JSON to a new file only.
 
 | Threshold | Target | Source |
 |---|---|---|

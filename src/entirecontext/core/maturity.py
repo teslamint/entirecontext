@@ -99,10 +99,20 @@ def qualifying_sessions(conn: sqlite3.Connection, *, since: str) -> list[dict[st
 
 
 def verify_stable(conn: sqlite3.Connection, *, since: str, repo_path: str | Path | None) -> dict[str, Any]:
-    """Evaluate every stable-gate threshold. Writes nothing to the database."""
-    sessions = qualifying_sessions(conn, since=since)
-    stats = get_dashboard_stats(conn)
-    adjudication = summarize_adjudications(conn)
+    """Evaluate every stable-gate threshold. Writes nothing to the database.
+
+    All counts come from one read transaction, so a session that ends while the
+    gate runs cannot appear in a numerator without its denominator.
+    """
+    if conn.in_transaction:
+        raise RuntimeError("verify_stable needs its own read transaction; commit or roll back first.")
+    conn.execute("BEGIN DEFERRED")
+    try:
+        sessions = qualifying_sessions(conn, since=since)
+        stats = get_dashboard_stats(conn)
+        adjudication = summarize_adjudications(conn)
+    finally:
+        conn.execute("ROLLBACK")
     observed = {
         "maturity_score": stats["maturity_score"],
         "applied_context_rate": stats["telemetry"]["rates"]["applied_context_rate"],
@@ -152,4 +162,6 @@ def verify_stable(conn: sqlite3.Connection, *, since: str, repo_path: str | Path
 
 
 def write_stable_evidence(result: dict[str, Any], path: str | Path) -> None:
-    Path(path).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    """Write the evidence to a new file. An existing path raises FileExistsError and is left untouched."""
+    with open(path, "x", encoding="utf-8") as handle:
+        handle.write(json.dumps(result, indent=2, sort_keys=True) + "\n")
