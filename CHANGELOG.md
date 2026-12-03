@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The duplicate penalty in decision extraction now scales with how alike the titles are. Before, the closest of several FTS matches scored 1.0 whenever their ranks differed, however weak the overlap, so most new drafts took the full penalty in a large decision corpus. The score is now the title-word overlap (Jaccard) with the closest match, and Korean words count. An identical title still takes the full penalty. A reworded duplicate usually takes only part of it, so a well-formed draft that rewords an existing decision can pass the cutoff; title words alone cannot tell such a draft from an unrelated one, so candidate review must catch it.
 - An archaeology draft must pass `min_confidence` without the accepted-outcome boost. That boost counts outcomes from the 60 days before the run, so it made the result depend on the run date. The boost still raises the stored score of a draft that passes.
+- `ec decision update` changes only the fields you pass. Before, an omitted `--title`, `--rationale` or `--scope` was written as empty, so passing one option failed with `NOT NULL constraint failed: decisions.title`, and passing only `--title` cleared the rationale and scope.
 
 ## [0.19.0] - 2026-12-02
 
