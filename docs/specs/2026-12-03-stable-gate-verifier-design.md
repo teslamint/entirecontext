@@ -117,22 +117,22 @@ The migration is additive. Existing rows get `manual`.
 
 ## Testing
 
-- `tests/test_migration_v023.py::test_v22_rows_default_to_manual`
-- `tests/test_migration_v023.py::test_v23_rejects_unknown_provenance`
-- `tests/test_migration_v023.py::test_v23_sample_and_adjudication_constraints`
-- `tests/test_e2e_stable_gate.py::test_session_end_rows_record_session_end_provenance`
-- `tests/test_e2e_stable_gate.py::test_public_writes_record_manual_provenance`
-- `tests/test_e2e_stable_gate.py::test_backfill_and_supersede_record_fixed_provenance`
-- `tests/test_e2e_stable_gate.py::test_verifier_rejects_session_with_manual_rows_only`
-- `tests/test_e2e_stable_gate.py::test_verifier_rejects_unlinked_application_and_outcome`
-- `tests/test_e2e_stable_gate.py::test_verifier_rejects_aar_without_session_end_outcome`
-- `tests/test_e2e_stable_gate.py::test_verifier_excludes_backend_call_and_pre_since_sessions`
-- `tests/test_e2e_stable_gate.py::test_verifier_passes_with_five_sessions_and_thresholds`
-- `tests/test_e2e_stable_gate.py::test_verifier_is_read_only`
-- `tests/test_e2e_stable_gate.py::test_sample_covers_rare_verdicts_and_hides_verdicts`
-- `tests/test_e2e_stable_gate.py::test_sample_survives_new_assessments`
-- `tests/test_e2e_stable_gate.py::test_adjudication_rejects_forged_duplicate_unlisted_enriched_and_dependent_writes`
-- `tests/test_e2e_stable_gate.py::test_assess_accuracy_and_aar_report_new_evidence`
+- `test_migration_v023.py::test_v22_rows_default_to_manual`
+- `test_migration_v023.py::test_v23_rejects_unknown_provenance`
+- `test_migration_v023.py::test_v23_sample_and_adjudication_constraints`
+- `test_e2e_stable_gate.py::test_session_end_rows_record_session_end_provenance`
+- `test_e2e_stable_gate.py::test_public_writes_record_manual_provenance`
+- `test_e2e_stable_gate.py::test_backfill_and_supersede_record_fixed_provenance`
+- `test_e2e_stable_gate.py::test_verifier_rejects_session_with_manual_rows_only`
+- `test_e2e_stable_gate.py::test_verifier_rejects_unlinked_application_and_outcome`
+- `test_e2e_stable_gate.py::test_verifier_rejects_aar_without_session_end_outcome`
+- `test_e2e_stable_gate.py::test_verifier_excludes_backend_call_and_pre_since_sessions`
+- `test_e2e_stable_gate.py::test_verifier_passes_with_five_sessions_and_thresholds`
+- `test_e2e_stable_gate.py::test_verifier_is_read_only`
+- `test_e2e_stable_gate.py::test_sample_covers_rare_verdicts_and_hides_verdicts`
+- `test_e2e_stable_gate.py::test_sample_survives_new_assessments`
+- `test_e2e_stable_gate.py::test_adjudication_rejects_forged_duplicate_unlisted_enriched_and_dependent_writes`
+- `test_e2e_stable_gate.py::test_assess_accuracy_and_aar_report_new_evidence`
 
 The E2E file writes its final `stable-gate/v1` JSON to the test's temporary directory as the repeatable artifact. The existing dashboard tests stay unchanged.
 
