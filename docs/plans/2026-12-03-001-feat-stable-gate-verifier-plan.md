@@ -2,7 +2,8 @@
 schema: plan/v1
 title: Stable-Gate Verifier
 type: feat
-status: draft
+status: approved
+body_seal: 748b6dd140e64ee75f04e30c0a53ebea99e7e86b22b83b7392384b24027a1b54
 date: 2026-12-03
 execution: code
 origin: docs/specs/2026-12-03-stable-gate-verifier-design.md
