@@ -336,7 +336,7 @@ def assess_accuracy():
     """Show verdict accuracy baseline from enrichment feedback."""
     from ..core.auto_assess import compute_verdict_accuracy
     from ..core.project import find_project_root, get_project
-    from ..db import get_db
+    from ..db import check_and_migrate, get_db
 
     repo_path = find_project_root()
     if not repo_path:
@@ -350,6 +350,7 @@ def assess_accuracy():
 
     conn = get_db(repo_path)
     try:
+        check_and_migrate(conn)
         result = compute_verdict_accuracy(conn)
     finally:
         conn.close()
@@ -372,6 +373,89 @@ def assess_accuracy():
         for verdict, counts in sorted(result["per_verdict"].items()):
             table.add_row(verdict, str(counts["agree"]), str(counts["disagree"]))
         console.print(table)
+
+    console.print(f"  Independent adjudications: {result['independent_adjudications']}")
+    if result["independent_agreement_rate"] is not None:
+        console.print(f"  Independent agreement rate: {result['independent_agreement_rate'] * 100:.1f}%")
+    if result["independent_per_verdict"]:
+        table = Table(title="Independent Adjudications by Rule Verdict")
+        table.add_column("Verdict")
+        table.add_column("Agree", justify="right")
+        table.add_column("Disagree", justify="right")
+        for verdict, counts in sorted(result["independent_per_verdict"].items()):
+            table.add_row(verdict, str(counts["agree"]), str(counts["disagree"]))
+        console.print(table)
+
+
+def _open_initialized_db():
+    from ..core.project import find_project_root, get_project
+    from ..db import check_and_migrate, get_db
+
+    repo_path = find_project_root()
+    if not repo_path:
+        console.print("[red]Not in a git repository.[/red]")
+        raise typer.Exit(1)
+    if not get_project(repo_path):
+        console.print("[yellow]Not initialized. Run 'ec init'.[/yellow]")
+        raise typer.Exit(1)
+    conn = get_db(repo_path)
+    check_and_migrate(conn)
+    return conn
+
+
+@checkpoint_app.command("verdict-sample")
+def verdict_sample(
+    size: int = typer.Option(30, "--size", help="Number of assessments to sample"),
+    seed: int = typer.Option(..., "--seed", help="Random seed; the same seed and pool give the same sample"),
+):
+    """Draw a blinded sample of rule-based assessments for independent adjudication."""
+    from ..core.verdict_adjudication import create_verdict_sample
+
+    conn = _open_initialized_db()
+    try:
+        sample = create_verdict_sample(conn, size=size, seed=seed)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1)
+    finally:
+        conn.close()
+
+    console.print(f"Sample ID: {sample['sample_id']}", markup=False, highlight=False)
+    for index, item in enumerate(sample["items"], start=1):
+        console.print(f"\n[{index}] {item['assessment_id']}", markup=False, highlight=False)
+        console.print(f"  Summary: {item['impact_summary'] or ''}", markup=False, highlight=False)
+        console.print(f"  Diff: {item['diff_summary'] or ''}", markup=False, highlight=False)
+
+
+@checkpoint_app.command("verdict-adjudicate")
+def verdict_adjudicate(
+    sample_id: str = typer.Argument(..., help="Sample ID from 'ec checkpoint verdict-sample'"),
+    assessment_id: str = typer.Argument(..., help="Assessment ID listed in the sample"),
+    verdict: str = typer.Argument(..., help="expand|narrow|neutral"),
+    kind: str = typer.Option(..., "--kind", help="human|model"),
+    adjudicator: str = typer.Option(..., "--adjudicator", help="Who made the verdict (person or model ID)"),
+    rubric_version: str = typer.Option(..., "--rubric-version", help="Version of the rubric used"),
+):
+    """Record one blinded verdict for an assessment in a stored sample."""
+    from ..core.verdict_adjudication import record_verdict_adjudication
+
+    conn = _open_initialized_db()
+    try:
+        record_verdict_adjudication(
+            conn,
+            sample_id=sample_id,
+            assessment_id=assessment_id,
+            verdict=verdict,
+            kind=kind,
+            adjudicator_id=adjudicator,
+            rubric_version=rubric_version,
+        )
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1)
+    finally:
+        conn.close()
+    console.print(f"Recorded adjudication for {assessment_id}.", markup=False, highlight=False)
 
 
 def register(app: typer.Typer) -> None:
