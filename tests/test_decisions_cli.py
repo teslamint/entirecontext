@@ -382,6 +382,25 @@ class TestDecisionsCLIExtended:
         assert "Updated decision:" in result.stdout
         assert "New Title" in result.stdout
 
+    @pytest.mark.parametrize(
+        ("option", "field", "value"),
+        [("--title", "title", "New Title"), ("--rationale", "rationale", "New rationale"), ("--scope", "scope", "new")],
+    )
+    def test_decision_update_keeps_omitted_fields(self, ec_repo, monkeypatch, option, field, value):
+        monkeypatch.chdir(ec_repo)
+        conn = get_db(str(ec_repo))
+        decision = create_decision(conn, title="Old title", rationale="Old rationale", scope="old")
+        conn.close()
+
+        result = runner.invoke(app, ["decision", "update", decision["id"][:12], option, value])
+
+        assert result.exit_code == 0, result.output
+        conn = get_db(str(ec_repo))
+        row = conn.execute("SELECT title, rationale, scope FROM decisions WHERE id = ?", (decision["id"],)).fetchone()
+        conn.close()
+        expected = {"title": "Old title", "rationale": "Old rationale", "scope": "old", field: value}
+        assert dict(row) == expected
+
     def test_decision_supersede_success(self, ec_repo, monkeypatch):
         monkeypatch.chdir(ec_repo)
         conn = get_db(str(ec_repo))

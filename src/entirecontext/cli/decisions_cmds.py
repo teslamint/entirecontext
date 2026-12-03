@@ -285,9 +285,15 @@ def decision_update(
     """Update a decision's fields."""
     from ..core.decisions import update_decision
 
+    # Typer passes an omitted option as None, and update_decision writes None; send only the options given.
+    fields = {
+        name: value
+        for name, value in (("title", title), ("rationale", rationale), ("scope", scope))
+        if value is not None
+    }
     conn, _ = get_repo_connection()
     try:
-        d = update_decision(conn, decision_id, title=title, rationale=rationale, scope=scope)
+        d = update_decision(conn, decision_id, **fields)
     except ValueError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(1)
