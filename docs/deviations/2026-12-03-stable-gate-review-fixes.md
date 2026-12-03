@@ -23,14 +23,18 @@ Items 1-3 come from the Codex review of the branch. Item 4 comes from the CodeRa
 
 ## Finding outside this change
 
-The spec says the newest automatic SessionEnd outcome is from 2026-08-30. The cause is now known. `core/auto_apply.py` `_collect_session_modified_files` keeps a turn only when `tools_used` contains `Edit`, `Write`, `NotebookEdit`, or `MultiEdit`. Since 2026-08-22, the harnesses in use record edits as `apply_patch`, `write`, or `edit`, or record no edit tool at all.
+The spec says the newest automatic SessionEnd outcome is from 2026-08-30. `core/auto_apply.py` `_collect_session_modified_files` keeps a turn only when `tools_used` contains `Edit`, `Write`, `NotebookEdit`, or `MultiEdit`.
 
 | Claim | Command | Observed |
 |---|---|---|
-| No recent session records an exact-name edit tool | read-only SQL over the main checkout database: ended, non-backend sessions started on or after 2026-08-22, with any turn whose `tools_used` holds one of the four names | 0 of 135 |
-| Last exact-name `Edit` or `Write` | read-only SQL: `MAX(started_at)` of such turns | 2026-08-21 |
+| No session in the window records an exact-name edit tool | read-only SQL over the main checkout database: ended, non-backend sessions started 2026-08-22 to 2026-12-03, with any turn whose `tools_used` holds one of the four names | 0 of 135 |
+| Last exact-name `Edit` or `Write` | read-only SQL: latest `started_at` of such sessions | 2026-08-21 |
+| Edit names recorded instead | read-only SQL: `tools_used` values matching edit, write, or patch since 2026-09 | `apply_patch` 9 turns, `write` 1 turn |
+| Recent sessions record no edit tool | read-only SQL: tool names of turns since 2026-11-25 | only `bash`, `read`, `eval`, `learn`, `manage_skill`, and MCP tools |
 
-So SessionEnd inference cannot create the `session_end` chain that the five-session threshold needs, and that threshold cannot pass until the tool-name matching changes. This PR does not change it. ROADMAP v1.0 records it as a prerequisite row.
+The cause is therefore in two places. Edit events do not reach `turns.tools_used` in recent sessions, and the older ones that did used names outside the set. Adding names alone does not fix the first. A second risk: the function marks every path a turn touched as modified when any mutating tool ran in that turn, so a broader name set can turn a read of a decision's file into false `session_end` evidence.
+
+So SessionEnd inference cannot create the `session_end` chain that the five-session threshold needs. This PR does not change that. ROADMAP v1.0 records it as a prerequisite row with a negative case in its done condition.
 
 ## Scope
 
