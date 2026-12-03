@@ -192,7 +192,7 @@ class TestAutonomousLoopE2E:
         ec_db.commit()
 
         # ── OUTCOME ──
-        result = infer_applied_decisions(ec_db, session2["id"], repo_path=repo_path)
+        result = infer_applied_decisions(ec_db, session2["id"], repo_path=repo_path, provenance="session_end")
         assert result["applied_count"] > 0, f"No applications inferred: {result}"
 
         outcomes = ec_db.execute(

@@ -78,7 +78,7 @@ def test_infer_applied_creates_application_and_outcome(auto_apply_setup):
     ctx = auto_apply_setup
     conn = ctx["conn"]
 
-    result = infer_applied_decisions(conn, ctx["session_id"])
+    result = infer_applied_decisions(conn, ctx["session_id"], provenance="session_end")
 
     assert result["applied_count"] == 1
     assert len(result["applied_decisions"]) == 1
@@ -111,7 +111,7 @@ def test_infer_applied_atomicity_both_or_neither(auto_apply_setup, monkeypatch):
     monkeypatch.setattr("entirecontext.core.auto_apply.record_decision_outcome", _raise)
 
     with pytest.raises(RuntimeError, match="boom"):
-        infer_applied_decisions(conn, ctx["session_id"])
+        infer_applied_decisions(conn, ctx["session_id"], provenance="session_end")
 
     app_count = conn.execute(
         "SELECT COUNT(*) FROM context_applications WHERE session_id = ?",
@@ -141,7 +141,7 @@ def test_infer_applied_skips_existing_outcome(auto_apply_setup):
         note="manual",
     )
 
-    result = infer_applied_decisions(conn, ctx["session_id"])
+    result = infer_applied_decisions(conn, ctx["session_id"], provenance="session_end")
     assert result["applied_count"] == 0
 
 
@@ -185,7 +185,7 @@ def test_infer_applied_skips_no_file_overlap(ec_db, ec_repo):
         turn_id=turn["id"],
     )
 
-    result = infer_applied_decisions(conn, session_id)
+    result = infer_applied_decisions(conn, session_id, provenance="session_end")
     assert result["applied_count"] == 0
 
 
@@ -238,7 +238,7 @@ def test_infer_applied_deduplicates_across_turns(ec_db, ec_repo):
             turn_id=turn["id"],
         )
 
-    result = infer_applied_decisions(conn, session_id)
+    result = infer_applied_decisions(conn, session_id, provenance="session_end")
     assert result["applied_count"] == 1
 
     outcome_count = conn.execute(
@@ -253,7 +253,7 @@ def test_infer_applied_dry_run_writes_nothing(auto_apply_setup):
     ctx = auto_apply_setup
     conn = ctx["conn"]
 
-    result = infer_applied_decisions(conn, ctx["session_id"], dry_run=True)
+    result = infer_applied_decisions(conn, ctx["session_id"], dry_run=True, provenance="session_end")
     assert result["applied_count"] == 1
     assert result["applied_decisions"] == []
 
@@ -309,7 +309,7 @@ def test_infer_applied_null_turn_id_no_crash(ec_db, ec_repo):
         turn_id=None,
     )
 
-    result = infer_applied_decisions(conn, session_id)
+    result = infer_applied_decisions(conn, session_id, provenance="session_end")
     assert result["applied_count"] == 1
 
 
@@ -358,7 +358,7 @@ def test_infer_applied_path_normalization(ec_db, ec_repo):
         turn_id=turn["id"],
     )
 
-    result = infer_applied_decisions(conn, session_id)
+    result = infer_applied_decisions(conn, session_id, provenance="session_end")
     assert result["applied_count"] == 1
 
 
@@ -401,7 +401,7 @@ def test_infer_applied_ignores_read_only_turns(ec_db, ec_repo):
         session_id=session_id,
     )
 
-    result = infer_applied_decisions(conn, session_id)
+    result = infer_applied_decisions(conn, session_id, provenance="session_end")
     assert result["applied_count"] == 0, "Read-only turn should not trigger auto-apply"
 
 
@@ -456,7 +456,7 @@ def test_infer_applied_ignores_edits_before_surfacing(ec_db, ec_repo):
         turn_id=turn3["id"],
     )
 
-    result = infer_applied_decisions(conn, session_id)
+    result = infer_applied_decisions(conn, session_id, provenance="session_end")
     assert result["applied_count"] == 0, "Edit before surfacing should not trigger auto-apply"
 
 
@@ -509,7 +509,7 @@ def test_infer_applied_counts_edits_after_surfacing(ec_db, ec_repo):
         turn_id=turn1["id"],
     )
 
-    result = infer_applied_decisions(conn, session_id)
+    result = infer_applied_decisions(conn, session_id, provenance="session_end")
     assert result["applied_count"] == 1, "Edit after surfacing should trigger auto-apply"
 
 
@@ -555,7 +555,7 @@ def test_auto_apply_prevents_ignored_double_marking(ec_db, ec_repo):
         turn_id=turn1["id"],
     )
 
-    result = infer_applied_decisions(conn, session_id)
+    result = infer_applied_decisions(conn, session_id, provenance="session_end")
     assert result["applied_count"] == 1
 
     ignored_candidates = conn.execute(
@@ -616,7 +616,7 @@ def test_infer_applied_relativizes_against_session_workspace(ec_worktree, ec_db)
         turn_id=turn["id"],
     )
 
-    result = infer_applied_decisions(conn, session_id, dry_run=True, repo_path=str(main))
+    result = infer_applied_decisions(conn, session_id, dry_run=True, repo_path=str(main), provenance="session_end")
 
     assert result["applied_count"] == 1
 
@@ -659,6 +659,8 @@ def test_infer_applied_uses_project_checkout_for_legacy_session(ec_worktree, ec_
         turn_id=turn["id"],
     )
 
-    result = infer_applied_decisions(conn, session_id, dry_run=True, repo_path=str(main), workspace_root=str(linked))
+    result = infer_applied_decisions(
+        conn, session_id, dry_run=True, repo_path=str(main), workspace_root=str(linked), provenance="session_end"
+    )
 
     assert result["applied_count"] == 1

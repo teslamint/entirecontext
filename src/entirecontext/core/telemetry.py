@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from .llm import is_backend_call
+from .provenance import Provenance, validate_provenance
 from .session import get_current_session
 
 VALID_APPLICATION_TYPES = ("reference", "decision_change", "code_reuse", "lesson_applied")
@@ -173,9 +174,11 @@ def record_context_application(
     note: str | None = None,
     session_id: str | None = None,
     turn_id: str | None = None,
+    provenance: Provenance = "manual",
 ) -> dict:
     if application_type not in VALID_APPLICATION_TYPES:
         raise ValueError(f"Invalid application_type '{application_type}'. Must be one of: {VALID_APPLICATION_TYPES}")
+    provenance = validate_provenance(provenance)
 
     selection = None
     if selection_id:
@@ -196,8 +199,8 @@ def record_context_application(
         """
         INSERT INTO context_applications (
             id, session_id, turn_id, retrieval_selection_id,
-            source_type, source_id, application_type, note, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            source_type, source_id, application_type, note, created_at, provenance
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             application_id,
@@ -209,6 +212,7 @@ def record_context_application(
             application_type,
             note,
             now,
+            provenance,
         ),
     )
     return {
@@ -221,6 +225,7 @@ def record_context_application(
         "application_type": application_type,
         "note": note,
         "created_at": now,
+        "provenance": provenance,
     }
 
 

@@ -348,7 +348,11 @@ def _maybe_infer_applied_decisions(repo_path: str, session_id: str, *, workspace
         conn = get_db(repo_path)
         try:
             infer_applied_decisions(
-                conn, session_id, repo_path=repo_path, **_workspace_kwargs(repo_path, workspace_root)
+                conn,
+                session_id,
+                repo_path=repo_path,
+                provenance="session_end",
+                **_workspace_kwargs(repo_path, workspace_root),
             )
         finally:
             conn.close()
@@ -441,6 +445,7 @@ def _maybe_infer_ignored_decisions(repo_path: str, session_id: str) -> None:
                         session_id=infer_session,
                         turn_id=infer_turn,
                         note="auto: session_end inference",
+                        provenance="session_end",
                     )
                 except Exception as exc:
                     _record_hook_warning(repo_path, "infer_ignored_outcome_failed", exc)

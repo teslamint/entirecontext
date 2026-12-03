@@ -587,7 +587,12 @@ def session_backfill_applied(
 
         for sid in session_ids:
             result = infer_applied_decisions(
-                conn, sid, dry_run=dry_run, repo_path=repo_path, workspace_root=roots.workspace_root
+                conn,
+                sid,
+                dry_run=dry_run,
+                repo_path=repo_path,
+                workspace_root=roots.workspace_root,
+                provenance="backfill",
             )
             if result["applied_count"] > 0:
                 sessions_with_applies += 1

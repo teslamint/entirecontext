@@ -1,6 +1,6 @@
 """Database schema definitions for EntireContext."""
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 # Minimum SQLite version required (for JSON functions)
 MIN_SQLITE_VERSION = "3.38.0"
@@ -325,6 +325,7 @@ CREATE TABLE IF NOT EXISTS decision_outcomes (
     outcome_type TEXT NOT NULL CHECK(outcome_type IN ('accepted', 'ignored', 'contradicted', 'refined', 'replaced')),
     note TEXT,
     created_at TEXT DEFAULT (datetime('now')),
+    provenance TEXT NOT NULL DEFAULT 'manual' CHECK(provenance IN ('manual', 'session_end', 'backfill', 'system')),
     FOREIGN KEY (decision_id) REFERENCES decisions(id) ON DELETE CASCADE,
     FOREIGN KEY (retrieval_selection_id) REFERENCES retrieval_selections(id) ON DELETE SET NULL,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL,
@@ -334,6 +335,7 @@ CREATE INDEX IF NOT EXISTS idx_decision_outcomes_decision_id ON decision_outcome
 CREATE INDEX IF NOT EXISTS idx_decision_outcomes_selection_id ON decision_outcomes(retrieval_selection_id);
 CREATE INDEX IF NOT EXISTS idx_decision_outcomes_outcome_type ON decision_outcomes(outcome_type);
 CREATE INDEX IF NOT EXISTS idx_decision_outcomes_created_at ON decision_outcomes(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_decision_outcomes_provenance ON decision_outcomes(provenance);
 """,
     "assessment_relationships": """
 CREATE TABLE IF NOT EXISTS assessment_relationships (
@@ -436,6 +438,7 @@ CREATE TABLE IF NOT EXISTS context_applications (
     application_type TEXT NOT NULL,
     note TEXT,
     created_at TEXT DEFAULT (datetime('now')),
+    provenance TEXT NOT NULL DEFAULT 'manual' CHECK(provenance IN ('manual', 'session_end', 'backfill', 'system')),
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL,
     FOREIGN KEY (turn_id) REFERENCES turns(id) ON DELETE SET NULL,
     FOREIGN KEY (retrieval_selection_id) REFERENCES retrieval_selections(id) ON DELETE SET NULL
@@ -444,6 +447,7 @@ CREATE INDEX IF NOT EXISTS idx_context_applications_session ON context_applicati
 CREATE INDEX IF NOT EXISTS idx_context_applications_selection ON context_applications(retrieval_selection_id);
 CREATE INDEX IF NOT EXISTS idx_context_applications_type ON context_applications(application_type);
 CREATE INDEX IF NOT EXISTS idx_context_applications_created ON context_applications(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_context_applications_provenance ON context_applications(provenance);
 """,
     "operation_events": """
 CREATE TABLE IF NOT EXISTS operation_events (
@@ -527,6 +531,31 @@ CREATE TABLE IF NOT EXISTS archaeology_processed (
     pr_body_processed INTEGER NOT NULL DEFAULT 0,
     processed_at TEXT DEFAULT (datetime('now'))
 );
+""",
+    "verdict_samples": """
+CREATE TABLE IF NOT EXISTS verdict_samples (
+    sample_id TEXT PRIMARY KEY,
+    sample_seed INTEGER NOT NULL,
+    sample_size INTEGER NOT NULL CHECK(sample_size > 0),
+    assessment_ids TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+""",
+    "verdict_adjudications": """
+CREATE TABLE IF NOT EXISTS verdict_adjudications (
+    assessment_id TEXT PRIMARY KEY,
+    sample_id TEXT NOT NULL,
+    sample_seed INTEGER NOT NULL,
+    source_verdict TEXT NOT NULL CHECK(source_verdict IN ('expand', 'narrow', 'neutral')),
+    adjudicated_verdict TEXT NOT NULL CHECK(adjudicated_verdict IN ('expand', 'narrow', 'neutral')),
+    adjudicator_kind TEXT NOT NULL CHECK(adjudicator_kind IN ('human', 'model')),
+    adjudicator_id TEXT NOT NULL CHECK(TRIM(adjudicator_id) != ''),
+    rubric_version TEXT NOT NULL CHECK(TRIM(rubric_version) != ''),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON DELETE CASCADE,
+    FOREIGN KEY (sample_id) REFERENCES verdict_samples(sample_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_verdict_adjudications_sample ON verdict_adjudications(sample_id);
 """,
 }
 
