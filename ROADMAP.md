@@ -433,7 +433,7 @@ Maturity at release: 76 (`applied_context_rate` 4.0%, 8/199 ended sessions; `les
 
 ## v0.20.0 — Archaeology Yield + Manual Schema Contract (Shipped 2026-12-03)
 
-Maturity at release: 76 (`applied_context_rate` 4.0%, 8 sessions with an application; `lesson_reuse_rate` 22%). The injection ON/OFF experiment is still in block 3 (ON) with 3/5 qualifying sessions. The rows below are the carry-forwards of the [v0.19.0 release retro](docs/retros/2026-12-02-v0190-release-retro.md).
+Maturity at release: 76 (`applied_context_rate` 4.0%, 8/200 sessions with a selection; `lesson_reuse_rate` 22%). The injection ON/OFF experiment is still in block 3 (ON) with 3/5 qualifying sessions. The rows below are the carry-forwards of the [v0.19.0 release retro](docs/retros/2026-12-02-v0190-release-retro.md).
 
 - [x] **Contract test for schema-version mentions in the project manual** — the manual's data-model row said "Schema v14" from 2026-07-06 until the v0.19.0 release, across schema v15–v22. The release bump, a grep, and a Codex release review missed it; CodeRabbit found it on #313. `tests/test_contract_sync.py` checks `SCHEMA_VERSION` only against the CHANGELOG. Done when a contract test checks every current-schema mention in `docs/entirecontext-project-manual.md` against `SCHEMA_VERSION`, fails if any such mention is stale, and passes with the current manual; historical migration references stay valid. `test_schema_version_in_manual` now checks the four current mentions (lines 82, 436, 961, 966) and fails on any other version; `test_manual_schema_mentions_skip_migration_references` shows that migration file names and "migration vNN" do not match. _(process, P3)_
 
