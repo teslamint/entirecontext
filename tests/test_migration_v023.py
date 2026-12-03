@@ -100,6 +100,26 @@ def test_v23_rejects_unknown_provenance(v22_db):
         assert set(re.findall(r"'([a-z_]+)'", check.group(1))) == set(VALID_PROVENANCE)
 
 
+def test_v23_rolls_back_when_version_insert_fails(v22_db):
+    v22_db.execute(
+        """CREATE TRIGGER fail_v23_schema_version
+        BEFORE INSERT ON schema_version
+        WHEN NEW.version = 23
+        BEGIN
+            SELECT RAISE(ABORT, 'forced v23 failure');
+        END"""
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="forced v23 failure"):
+        apply_migrations(v22_db, 22, 23)
+
+    for table in ("context_applications", "decision_outcomes"):
+        assert "provenance" not in {r[1] for r in v22_db.execute(f"PRAGMA table_info({table})")}
+    tables = {r[0] for r in v22_db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert not {"verdict_samples", "verdict_adjudications"} & tables
+    assert get_current_version(v22_db) == 22
+
+
 def test_v23_sample_and_adjudication_constraints(v23_db, v22_db):
     _adjudicate(v23_db)
     with pytest.raises(sqlite3.IntegrityError):
