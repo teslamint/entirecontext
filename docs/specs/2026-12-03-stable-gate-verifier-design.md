@@ -1,6 +1,6 @@
 ---
 title: Stable-Gate Verifier
-status: draft
+status: approved
 date: 2026-12-03
 schema: spec/v1
 ---
@@ -162,5 +162,5 @@ The E2E file writes its final `stable-gate/v1` JSON to the test's temporary dire
 
 ## Open Decisions
 
-- The `--since` start of the five-session window. Recommended: the merge time of this change, so only sessions recorded with provenance count.
+- Resolved 2026-12-03: the five-session window starts at the merge time of this change, so only sessions recorded with provenance count. The ROADMAP v1.0 row records that timestamp as the `--since` value.
 - Model adjudication and LLM enrichment stay unauthorized until the user approves each one separately.
