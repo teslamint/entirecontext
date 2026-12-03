@@ -299,7 +299,7 @@ Carry-forward to v0.13.0:
 Theme: close the 91% file-link gap via retroactive git archaeology, push intervene past the 10% applied_context_rate threshold, and analyze experiment data.
 
 ### Intervene graduation
-- [ ] **applied_context_rate ≥ 10%** — 4.4% (8/181) after schema v22 excludes EC's own LLM backend calls, measured on the 2026-11-30 13:42 UTC snapshot; it was 0.4% (8/1,936) with them counted. The `maturity_score` rose from 71 to 76 on the same snapshot only because average turns per session passed 2. That does not close the Maturity 75 gate: this row stays its single tracked condition (ADR 0024). Closure needs genuine applications — dogfooding discipline, no synthetic backfill.
+- [ ] **applied_context_rate ≥ 10%** — 4.0% (8/200) at the v0.20.0 release (2026-12-03). Schema v22 excludes EC's own LLM backend calls: on the 2026-11-30 13:42 UTC snapshot the rate was 4.4% (8/181) without them and 0.4% (8/1,936) with them counted. The `maturity_score` rose from 71 to 76 on that snapshot only because average turns per session passed 2. That does not close the Maturity 75 gate: this row stays its single tracked condition (ADR 0024). Closure needs genuine applications — dogfooding discipline, no synthetic backfill.
 - [x] **lesson_reuse_rate progress** — reached 21% (21/102 context applications) after recording past lessons that materially guided current work, up from the v0.13.0 baseline of 2% (1/40). The stated steady-upward-trend target is met; the 20% intervene threshold is also crossed.
 
 ### Experiment analysis
