@@ -41,7 +41,7 @@ The success criteria measure the deliverable, not the stable status itself. The 
 Changes this retro made to the local environment:
 
 - **Live database migrated.** The SC5 run opened `~/workspace/entirecontext/.entirecontext/db/local.db` at schema 22 and migrated it to 23, as every `ec` command does on an older database. The migration adds columns and tables and deletes nothing. It was not a planned step. The first SC5 attempt ran on a backup copy instead, but exited 2: the copy sat in a new temporary repository, and the project row stores the original repository path, so the new `--repo` guard found no project for the copy's path.
-- **Global `ec` reinstalled.** After the migration, the installed `ec` was 0.20.0 at schema 22, which cannot use a schema 23 database. It was reinstalled from `main` at `a15a1a1` with `uv tool install --force '.[mcp,semantic]'`. The installed package now has `SCHEMA_VERSION = 23` and the `maturity verify-stable` command.
+- **Global `ec` reinstalled.** The installed `ec` was 0.20.0 (schema 22). It still opens a schema 23 database: `check_and_migrate` acts only when the database version is lower than the code's, and 0.20.0's inserts do not name the new `provenance` column, so they get the `manual` default. Every SessionEnd row it wrote would therefore be `manual`, and no session could count toward the gate. It was reinstalled from `main` at `a15a1a1` with `uv tool install --force '.[mcp,semantic]'`. The installed package now has `SCHEMA_VERSION = 23` and the `maturity verify-stable` command.
 
 ## Carry-forward from previous retro
 
@@ -92,7 +92,7 @@ Facilitator: `codex exec -s read-only`, given artifacts only (spec, plan, ADR, d
   **Why**: Review found defects that the plan's tests did not cover, and fixing them changed behavior the plan described.
   **How to apply**: Write the deviation addendum in the same commit as the first post-approval behavior fix, not at the end of the PR.
   **Cites**: T1
-- **What happened**: The retro's SC5 measurement migrated the live database to schema 23, which forced a reinstall of the global `ec`. The plan's backup-copy procedure could not run, because a copy in a different repository path has no matching project row.
+- **What happened**: The retro's SC5 measurement migrated the live database to schema 23. The hooks still ran the installed 0.20.0, which writes `manual` provenance, so the global `ec` was reinstalled from `main`. The plan's backup-copy procedure could not run, because a copy in a different repository path has no matching project row.
   **Why**: The verifier's own `--repo` guard (added in review) matches projects by repository path, and the measurement then fell back to the live checkout.
   **How to apply**: Measure an unmerged schema change on a backup copy placed at a path the project row accepts, or state in the plan that the merge migrates the live database and reinstall `ec` in the same step.
   **Cites**: Phase 3 SC5
