@@ -35,12 +35,14 @@ WITH chains AS (
            MIN(ca.id) AS application_id,
            MIN(o.id) AS outcome_id
     FROM sessions s
-    JOIN retrieval_selections rs ON rs.session_id = s.id
+    JOIN retrieval_selections rs ON rs.session_id = s.id AND rs.result_type = 'decision'
     JOIN retrieval_events re ON re.id = rs.retrieval_event_id AND re.session_id = s.id
     JOIN context_applications ca
       ON ca.retrieval_selection_id = rs.id AND ca.session_id = s.id AND ca.provenance = 'session_end'
+     AND ca.source_type = 'decision' AND ca.source_id = rs.result_id
     JOIN decision_outcomes o
       ON o.retrieval_selection_id = rs.id AND o.session_id = s.id AND o.provenance = 'session_end'
+     AND o.decision_id = rs.result_id
     WHERE s.ended_at IS NOT NULL
       AND s.backend_call = 0
       AND julianday(s.started_at) >= julianday(:since)

@@ -175,6 +175,24 @@ def test_backfill_and_supersede_record_fixed_provenance(ec_repo, ec_db, monkeypa
     ).fetchall()
     assert [r[0] for r in replaced] == ["system"]
 
+    # A manual 'replaced' outcome with an auto: note stays manual; supersede adds its own system row.
+    forged_target = create_decision(ec_db, title="Target with a forged note")
+    result = runner.invoke(
+        app, ["decision", "outcome", forged_target["id"], "--outcome", "replaced", "--note", "auto: superseded by x"]
+    )
+    assert result.exit_code == 0, result.output
+    result = runner.invoke(app, ["decision", "supersede", forged_target["id"], replacement["id"]])
+    assert result.exit_code == 0, result.output
+    rows = ec_db.execute(
+        "SELECT provenance, note FROM decision_outcomes WHERE decision_id = ? AND outcome_type = 'replaced'"
+        " ORDER BY provenance",
+        (forged_target["id"],),
+    ).fetchall()
+    assert [(r["provenance"], r["note"]) for r in rows] == [
+        ("manual", "auto: superseded by x"),
+        ("system", f"auto: superseded by {replacement['id']}"),
+    ]
+
 
 # ---------------------------------------------------------------------------
 # U2: blinded sampling and adjudication
@@ -223,6 +241,15 @@ def test_sample_covers_rare_verdicts_and_hides_verdicts(ec_repo, ec_db, monkeypa
     assert first["sample_id"] in result.output
     for word in ("expand", "narrow", "neutral", "rule-based"):
         assert word not in result.output
+
+    # Position must not reveal the verdict: across seeds, the item in each position comes from more than one class.
+    by_position: dict[int, set[str]] = {}
+    for seed in range(30):
+        ec_db.execute("DELETE FROM verdict_samples")
+        items = create_verdict_sample(ec_db, size=3, seed=seed)["items"]
+        for index, item in enumerate(items):
+            by_position.setdefault(index, set()).add(verdicts[item["assessment_id"]])
+    assert all(len(classes) > 1 for classes in by_position.values()), by_position
 
 
 def test_sample_survives_new_assessments(ec_db):
@@ -435,6 +462,15 @@ def test_verifier_rejects_unlinked_application_and_outcome(ec_db):
         "UPDATE retrieval_events SET session_id = ? WHERE id = "
         "(SELECT retrieval_event_id FROM retrieval_selections WHERE id = ?)",
         (elsewhere["id"], borrowed["selection_id"]),
+    )
+    # The outcome must concern the decision the selection surfaced (a raw insert: record_decision_outcome refuses it).
+    swapped = _complete_session(ec_db, started_at="2026-12-05T00:00:00Z", with_outcome=False)
+    other = create_decision(ec_db, title="A different decision")
+    turn_id = ec_db.execute("SELECT id FROM turns WHERE session_id = ?", (swapped["session_id"],)).fetchone()[0]
+    ec_db.execute(
+        "INSERT INTO decision_outcomes (id, decision_id, retrieval_selection_id, session_id, turn_id, outcome_type,"
+        " provenance) VALUES (?, ?, ?, ?, ?, 'accepted', 'session_end')",
+        (str(uuid.uuid4()), other["id"], swapped["selection_id"], swapped["session_id"], turn_id),
     )
     assert _qualifying_ids(ec_db) == set()
 

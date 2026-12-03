@@ -123,3 +123,21 @@ def test_v23_sample_and_adjudication_constraints(v23_db, v22_db):
     apply_migrations(v22_db, 22, 23)
     assert v22_db.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall() == before
     assert get_current_version(v22_db) == 23
+
+
+def _shape(conn, table: str):
+    columns = [tuple(r)[1:] for r in conn.execute(f"PRAGMA table_info({table})")]
+    indexes = sorted(r[1] for r in conn.execute(f"PRAGMA index_list({table})"))
+    keys = sorted(tuple(r)[2:5] for r in conn.execute(f"PRAGMA foreign_key_list({table})"))
+    return sorted(columns), indexes, keys
+
+
+def test_fresh_schema_matches_migrated_v23(v22_db):
+    apply_migrations(v22_db, 22, 23)
+    fresh = get_memory_db()
+    try:
+        init_schema(fresh)
+        for table in ("context_applications", "decision_outcomes", "verdict_samples", "verdict_adjudications"):
+            assert _shape(fresh, table) == _shape(v22_db, table), table
+    finally:
+        fresh.close()

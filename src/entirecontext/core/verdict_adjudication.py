@@ -56,6 +56,8 @@ def _select(grouped: dict[str, list[sqlite3.Row]], *, size: int, seed: int) -> l
         for verdict in VALID_VERDICTS:
             if queues[verdict] and len(selected) < size:
                 selected.append(queues[verdict].pop(0))
+    # The draw above runs class by class, so its order encodes the verdict. Shuffle before anyone sees it.
+    rng.shuffle(selected)
     return selected
 
 

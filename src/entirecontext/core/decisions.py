@@ -937,8 +937,11 @@ def supersede_decision(conn, old_decision_id: str, new_decision_id: str) -> dict
             "UPDATE decisions SET staleness_status = 'superseded', superseded_by_id = ?, updated_at = ? WHERE id = ?",
             (new_full, now, old_full),
         )
+        # Reuse only the row supersede itself wrote. Note text cannot prove origin, so a manual row whose note
+        # starts with "auto:" (including rows written before schema v23) is left as it is.
         existing_auto_outcome = conn.execute(
-            "SELECT id FROM decision_outcomes WHERE decision_id = ? AND outcome_type = 'replaced' AND note LIKE 'auto:%'",
+            "SELECT id FROM decision_outcomes WHERE decision_id = ? AND outcome_type = 'replaced'"
+            " AND provenance = 'system'",
             (old_full,),
         ).fetchone()
         if existing_auto_outcome:

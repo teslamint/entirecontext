@@ -31,6 +31,8 @@ Rejected options:
 
 The gate fails on the real database today. The newest automatic outcome is from 2026-08-30, and there are no adjudications. Only sessions started at or after the merge time of this change can count, so history cannot pass or fail the gate.
 
+`ec decision supersede` updates only a `replaced` outcome with `system` provenance. A `replaced` outcome written before v23 is `manual`, so the first supersede after the upgrade adds a new `system` row next to it. Later supersedes of the same decision update that one row.
+
 A new internal write path that forgets its provenance stores `manual`. That row cannot help a session qualify, so the error fails closed.
 
 The README badge and the `pyproject.toml` classifier stay alpha until `ec maturity verify-stable` exits 0.
