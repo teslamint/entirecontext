@@ -86,7 +86,9 @@ def test_lesson_overlap_creates_context_application(lesson_auto_apply_setup):
     ctx = lesson_auto_apply_setup
     conn = ctx["conn"]
 
-    result = infer_applied_decisions(conn, ctx["current_session_id"], repo_path=ctx["repo_path"])
+    result = infer_applied_decisions(
+        conn, ctx["current_session_id"], repo_path=ctx["repo_path"], provenance="session_end"
+    )
     assert result["applied_count"] >= 1
 
     app_row = conn.execute(
@@ -148,7 +150,7 @@ def test_lesson_no_overlap_no_application(ec_db, ec_repo):
         turn_id=turn["id"],
     )
 
-    infer_applied_decisions(conn, current_session["id"], repo_path=str(ec_repo))
+    infer_applied_decisions(conn, current_session["id"], repo_path=str(ec_repo), provenance="session_end")
     apps = conn.execute(
         "SELECT * FROM context_applications WHERE session_id = ?",
         (current_session["id"],),
@@ -161,8 +163,8 @@ def test_lesson_idempotent_no_duplicates(lesson_auto_apply_setup):
     ctx = lesson_auto_apply_setup
     conn = ctx["conn"]
 
-    infer_applied_decisions(conn, ctx["current_session_id"], repo_path=ctx["repo_path"])
-    infer_applied_decisions(conn, ctx["current_session_id"], repo_path=ctx["repo_path"])
+    infer_applied_decisions(conn, ctx["current_session_id"], repo_path=ctx["repo_path"], provenance="session_end")
+    infer_applied_decisions(conn, ctx["current_session_id"], repo_path=ctx["repo_path"], provenance="session_end")
 
     apps = conn.execute(
         "SELECT * FROM context_applications WHERE source_type = 'assessment' AND session_id = ?",
@@ -204,7 +206,7 @@ def test_lesson_and_decision_both_detected(lesson_auto_apply_setup):
         turn_id=turn_row["id"],
     )
 
-    infer_applied_decisions(conn, ctx["current_session_id"], repo_path=ctx["repo_path"])
+    infer_applied_decisions(conn, ctx["current_session_id"], repo_path=ctx["repo_path"], provenance="session_end")
 
     decision_apps = conn.execute(
         "SELECT * FROM context_applications WHERE source_type = 'decision' AND session_id = ?",

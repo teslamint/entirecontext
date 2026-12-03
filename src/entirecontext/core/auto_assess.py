@@ -382,7 +382,10 @@ def _extract_original_verdict(feedback_reason: str | None) -> str | None:
 
 
 def compute_verdict_accuracy(conn: sqlite3.Connection) -> dict:
+    from .verdict_adjudication import summarize_adjudications
+
     rule_count = conn.execute("SELECT COUNT(*) FROM assessments WHERE model_name = 'rule-based'").fetchone()[0]
+    independent = summarize_adjudications(conn)
 
     enriched_rows = conn.execute(
         "SELECT verdict, feedback, feedback_reason FROM assessments"
@@ -397,6 +400,7 @@ def compute_verdict_accuracy(conn: sqlite3.Connection) -> dict:
             "total_enriched": 0,
             "agreement_rate": None,
             "per_verdict": {},
+            **independent,
         }
 
     per_verdict: dict[str, dict[str, int]] = {}
@@ -421,4 +425,5 @@ def compute_verdict_accuracy(conn: sqlite3.Connection) -> dict:
         "total_enriched": total,
         "agreement_rate": agree_count / total if total > 0 else None,
         "per_verdict": per_verdict,
+        **independent,
     }

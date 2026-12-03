@@ -68,6 +68,14 @@ def generate_aar(conn: sqlite3.Connection, session_id: str) -> dict[str, Any]:
         (session_id,),
     ).fetchone()[0]
 
+    def automatic(table: str) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            f"SELECT id, provenance FROM {table} WHERE session_id = ? AND provenance = 'session_end'"
+            " ORDER BY created_at, id",
+            (session_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     return {
         "session_id": session_id,
         "generated_at": generated_at,
@@ -88,6 +96,8 @@ def generate_aar(conn: sqlite3.Connection, session_id: str) -> dict[str, Any]:
         "assessments": {
             "new_count": new_assessments,
         },
+        "automatic_application_evidence": automatic("context_applications"),
+        "automatic_outcome_evidence": automatic("decision_outcomes"),
     }
 
 

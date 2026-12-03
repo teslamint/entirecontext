@@ -28,6 +28,7 @@ from . import search_cmds  # noqa: E402
 from . import session_cmds  # noqa: E402
 from . import sync_cmds  # noqa: E402
 from . import compact_cmds  # noqa: E402
+from . import maturity_cmds  # noqa: E402
 
 _MODULES = (
     archaeology_cmds,
@@ -52,6 +53,7 @@ _MODULES = (
     context_cmds,
     decisions_cmds,
     compact_cmds,
+    maturity_cmds,
 )
 
 for module in _MODULES:

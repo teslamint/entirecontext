@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from .content_filter import redact_content
 from .context import transaction
+from .provenance import Provenance, validate_provenance
 from .telemetry import row_session
 from .resolve import escape_like as _escape_like
 from .resolve import resolve_assessment_id as _resolve_assessment_id
@@ -514,7 +515,7 @@ def list_decision_outcomes(conn, decision_id: str, limit: int = 20) -> list[dict
 def _list_decision_outcomes_resolved(conn, resolved_id: str, limit: int = 20) -> list[dict]:
     rows = conn.execute(
         """
-        SELECT id, decision_id, retrieval_selection_id, session_id, turn_id, outcome_type, note, created_at
+        SELECT id, decision_id, retrieval_selection_id, session_id, turn_id, outcome_type, provenance, note, created_at
         FROM decision_outcomes
         WHERE decision_id = ?
         ORDER BY created_at DESC
@@ -563,11 +564,13 @@ def record_decision_outcome(
     note: str | None = None,
     session_id: str | None = None,
     turn_id: str | None = None,
+    provenance: Provenance = "manual",
 ) -> dict[str, Any]:
     if outcome_type not in VALID_DECISION_OUTCOME_TYPES:
         raise ValueError(
             f"Invalid outcome_type '{outcome_type}'. Must be one of: {_format_allowed(VALID_DECISION_OUTCOME_TYPES)}"
         )
+    provenance = validate_provenance(provenance)
 
     full_decision_id = _resolve_decision_id(conn, decision_id)
     if full_decision_id is None:
@@ -602,10 +605,21 @@ def record_decision_outcome(
         conn.execute(
             """
             INSERT INTO decision_outcomes (
-                id, decision_id, retrieval_selection_id, session_id, turn_id, outcome_type, note, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                id, decision_id, retrieval_selection_id, session_id, turn_id, outcome_type, note, created_at,
+                provenance
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (outcome_id, full_decision_id, retrieval_selection_id, session_id, turn_id, outcome_type, note, now),
+            (
+                outcome_id,
+                full_decision_id,
+                retrieval_selection_id,
+                session_id,
+                turn_id,
+                outcome_type,
+                note,
+                now,
+                provenance,
+            ),
         )
         conn.execute("UPDATE decisions SET updated_at = ? WHERE id = ?", (now, full_decision_id))
 
@@ -614,7 +628,7 @@ def record_decision_outcome(
 
     row = conn.execute(
         """
-        SELECT id, decision_id, retrieval_selection_id, session_id, turn_id, outcome_type, note, created_at
+        SELECT id, decision_id, retrieval_selection_id, session_id, turn_id, outcome_type, provenance, note, created_at
         FROM decision_outcomes
         WHERE id = ?
         """,
@@ -923,8 +937,11 @@ def supersede_decision(conn, old_decision_id: str, new_decision_id: str) -> dict
             "UPDATE decisions SET staleness_status = 'superseded', superseded_by_id = ?, updated_at = ? WHERE id = ?",
             (new_full, now, old_full),
         )
+        # Reuse only the row supersede itself wrote. Note text cannot prove origin, so a manual row whose note
+        # starts with "auto:" (including rows written before schema v23) is left as it is.
         existing_auto_outcome = conn.execute(
-            "SELECT id FROM decision_outcomes WHERE decision_id = ? AND outcome_type = 'replaced' AND note LIKE 'auto:%'",
+            "SELECT id FROM decision_outcomes WHERE decision_id = ? AND outcome_type = 'replaced'"
+            " AND provenance = 'system'",
             (old_full,),
         ).fetchone()
         if existing_auto_outcome:
@@ -937,8 +954,9 @@ def supersede_decision(conn, old_decision_id: str, new_decision_id: str) -> dict
             conn.execute(
                 """
                 INSERT INTO decision_outcomes (
-                    id, decision_id, retrieval_selection_id, session_id, turn_id, outcome_type, note, created_at
-                ) VALUES (?, ?, NULL, NULL, NULL, 'replaced', ?, ?)
+                    id, decision_id, retrieval_selection_id, session_id, turn_id, outcome_type, note, created_at,
+                    provenance
+                ) VALUES (?, ?, NULL, NULL, NULL, 'replaced', ?, ?, 'system')
                 """,
                 (outcome_id, old_full, f"auto: superseded by {new_full}", now),
             )

@@ -59,6 +59,8 @@ MERGE_TABLES = (
     "decision_candidates",
     "decision_file_lineage",
     "archaeology_processed",
+    "verdict_samples",
+    "verdict_adjudications",
 )
 
 # Per-database singletons and bookkeeping; the canonical DB keeps its own.

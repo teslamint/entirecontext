@@ -118,6 +118,6 @@ def test_fresh_schema_matches_migrated_v22(v21_db):
         init_schema(fresh)
         assert _columns(fresh)["backend_call"] == ("INTEGER", 1, "0")
         assert _columns(fresh)["backend_call"] == _columns(v21_db)["backend_call"]
-        assert get_current_version(fresh) == SCHEMA_VERSION == 22
+        assert get_current_version(fresh) == SCHEMA_VERSION
     finally:
         fresh.close()

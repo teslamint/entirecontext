@@ -1,0 +1,16 @@
+{
+  "actual_status": 0,
+  "check_id": "baseline-schema-v22",
+  "command": "set -euo pipefail\ngrep -q '^SCHEMA_VERSION = 22$' src/entirecontext/db/schema.py\ntest -z \"$(git grep -l -e 'provenance TEXT' -e 'verdict_adjudications' -- src || true)\"\n",
+  "command_sha256": "43b92e3981e64e0d0a262182ec91d24943bcf552909ec742a7bd5fcb7d87374a",
+  "expected_status": 0,
+  "output": "",
+  "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "plan": "docs/plans/2026-12-03-001-feat-stable-gate-verifier-plan.md",
+  "plan_sha256": "b123af88c3fac3625d0331c568a8880f0ae4df8c51895b342d132176d4da5e17",
+  "record_sha256": "7122d4278adf2fad9eb5b82ab9d050d8850a472482bd9f73731e0f8b09036762",
+  "recorded_at": "2026-12-03T14:58:43.968002+00:00",
+  "schema": "plan-check/v1",
+  "spec": "docs/specs/2026-12-03-stable-gate-verifier-design.md",
+  "spec_sha256": "40ab02d20cc144a315a4d9ba8bc074148b9d0db6073e7498278fbeb884d3c041"
+}

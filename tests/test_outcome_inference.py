@@ -103,7 +103,7 @@ def test_refined_outcome_on_net_additions(outcome_setup):
         capture_output=True,
     )
 
-    result = infer_applied_decisions(conn, ctx["session_id"], repo_path=repo_path)
+    result = infer_applied_decisions(conn, ctx["session_id"], repo_path=repo_path, provenance="session_end")
     assert result["applied_count"] == 1
 
     outcome = conn.execute(
@@ -153,7 +153,7 @@ def test_replaced_outcome_on_net_deletions(outcome_setup):
         capture_output=True,
     )
 
-    result = infer_applied_decisions(conn, ctx["session_id"], repo_path=repo_path)
+    result = infer_applied_decisions(conn, ctx["session_id"], repo_path=repo_path, provenance="session_end")
     assert result["applied_count"] == 1
 
     outcome = conn.execute(
@@ -189,7 +189,7 @@ def test_infer_outcome_type_config_off_falls_back_to_accepted(outcome_setup, mon
 
     monkeypatch.setattr(config_mod, "load_config", patched_load)
 
-    infer_applied_decisions(conn, ctx["session_id"], repo_path=repo_path)
+    infer_applied_decisions(conn, ctx["session_id"], repo_path=repo_path, provenance="session_end")
 
     outcome = conn.execute(
         "SELECT * FROM decision_outcomes WHERE decision_id = ? AND session_id = ?",
