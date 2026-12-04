@@ -37,8 +37,8 @@
  * on the open turn before the Stop that completes it (turn_capture.py
  * on_tool_use only updates an 'in_progress' turn; on_stop flips it to
  * 'completed'). Every hook call for a session is therefore chained through
- * one FIFO queue instead of fired independently, and the Stop issued for a
- * new prompt is awaited before that prompt's UserPromptSubmit.
+ * one FIFO queue instead of fired independently, so the Stop issued for a
+ * new prompt finishes before that prompt's UserPromptSubmit starts.
  *
  * Context EC surfaces on stdout is fed back into the session as a `custom`
  * message: SessionStart prints plain text; UserPromptSubmit prints a

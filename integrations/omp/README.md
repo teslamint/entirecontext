@@ -51,16 +51,17 @@ the prompt (`UserPromptSubmit`), and the next prompt's `Stop` completes it.
 `turn_end` fires per model call, including when a call merely pauses for
 background work, so it must not complete the turn: tools that report after the
 pause would miss an `in_progress` row. The bridge instead keeps an `openTurn`
-flag per session. `before_agent_start` consults it, sends `Stop` (awaited), and
-only then submits the new prompt. `SessionEnd` completes the last turn of a
+flag per session. `before_agent_start` consults it, queues `Stop`, and queues the new
+prompt's `UserPromptSubmit` right behind it. `SessionEnd` completes the last turn of a
 session that ends without another prompt.
 
 EC's turn state machine requires `PostToolUse` to arrive before the `Stop`
 that completes the turn: `on_tool_use` only updates an `in_progress` turn, and
 `on_stop` flips the turn to `completed`. Every hook call for a session is
 chained through one first-in, first-out (FIFO) queue (`sessionQueues` in
-`extension/index.ts`), and the `Stop` issued for a new prompt is awaited before
-that prompt's `UserPromptSubmit`.
+`extension/index.ts`), so the `Stop` issued for a new prompt runs after every
+pending `PostToolUse` and finishes before that prompt's `UserPromptSubmit`
+starts.
 
 Waiting for that extra hook adds latency to every prompt after the first. A
 measurement in a small repository put the extra `ec hook handle` at about
