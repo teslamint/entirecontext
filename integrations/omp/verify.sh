@@ -56,6 +56,11 @@ if [[ "$EC_ORIGIN" != "$(cd "$PROJECT_DIR" && pwd -P)/src/entirecontext/"* ]]; t
   echo "FAIL[setup]: entirecontext resolves to $EC_ORIGIN, not this checkout" >&2
   exit 1
 fi
+# `ec init` and each replayed hook write the global database and agent config
+# under $HOME. Give them a throwaway HOME so a pytest run of this script never
+# registers temp repos in the developer's ~/.entirecontext or ~/.claude.
+EC_HOME="$(mktemp -d)"
+trap 'rm -rf "$EC_HOME"' EXIT
 
 # Captures are journalled in emission order: the shim appends
 # "<hook>\t<file>" to journal.txt, so replay and assertions never infer order
@@ -98,7 +103,7 @@ run_scenario() {
   printf '%s' "$drive_script" > "$work/drive.mjs"
 
   (cd "$repo" && git init -q && git config user.email t@example.com && git config user.name Test && git commit --allow-empty -q -m init)
-  (cd "$repo" && "$EC_BIN" init >/dev/null 2>&1)
+  (cd "$repo" && HOME="$EC_HOME" "$EC_BIN" init >/dev/null 2>&1)
 
   session_id="verify-$name-$(date +%s)-$$"
   PATH="$fakebin:$PATH" bun "$work/drive.mjs" "$SRC_DIR" "$repo" "$session_id"
@@ -108,7 +113,7 @@ run_scenario() {
     [[ -n "$hook" ]] || continue
     captures="${captures:+$captures,}$hook"
     # Replay through THIS worktree's code, not whichever `ec` sits on PATH.
-    "$EC_BIN" hook handle --type "$hook" < "$capture_dir/$file" >/dev/null
+    HOME="$EC_HOME" "$EC_BIN" hook handle --type "$hook" < "$capture_dir/$file" >/dev/null
   done < "$capture_dir/journal.txt"
   count=$(wc -l < "$capture_dir/journal.txt" | tr -d ' ')
 
