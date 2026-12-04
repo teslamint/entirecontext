@@ -34,33 +34,41 @@ def _project_checkout(resolved: str, project_root: str) -> str | None:
     return os.path.realpath(roots.workspace_root)
 
 
-def _modified_relpath(path: str, cwd: str, project_root: str) -> str | None:
-    """Return ``path`` relative to its nearest checkout, when that checkout is ``project_root``'s.
+def _modified_relpaths(path: str, cwd: str, project_root: str) -> list[str]:
+    """Return the repo-relative paths that an edit of ``path`` changed in ``project_root``'s checkouts.
 
     ``path`` may be relative (joined to ``cwd``) or absolute. Its directory is
     resolved like the filesystem does (symlinked directories and ``..`` alike, so
-    ``/var`` and ``/private/var`` agree), but the file name is kept: an edit
-    through a file symlink records the path the agent edited, as Git does. That
-    symlink's target must also lie in a checkout of the same project. The nearest
-    ancestor holding a ``.git`` entry decides the checkout, so an edit inside a
-    nested worktree relativizes to the worktree root and the same file yields one
-    repo-relative path in every checkout. A path outside any checkout, or inside
-    another project, returns ``None``.
+    ``/var`` and ``/private/var`` agree). The nearest ancestor holding a ``.git``
+    entry decides the checkout, so an edit inside a nested worktree relativizes
+    to the worktree root and the same file yields one repo-relative path in every
+    checkout. An edit through a file symlink changes the symlink's target, which
+    is the path Git reports; a decision may name either, so both are returned.
+    The target must lie in a checkout of the same project. A path outside any
+    checkout, or inside another project, returns ``[]``.
     """
     raw = path if os.path.isabs(path) else os.path.join(cwd or "", path)
     candidate = os.path.join(os.path.realpath(os.path.dirname(raw)), os.path.basename(raw))
 
     workspace = _project_checkout(candidate, project_root)
     if workspace is None:
-        return None
+        return []
+    pairs = [(candidate, workspace)]
     target = os.path.realpath(candidate)
-    if target != candidate and _project_checkout(target, project_root) is None:
-        return None
-    try:
-        rel = os.path.relpath(candidate, workspace)
-    except ValueError:
-        return None
-    return rel.replace(os.sep, "/")
+    if target != candidate:
+        target_workspace = _project_checkout(target, project_root)
+        if target_workspace is None:
+            return []
+        pairs.append((target, target_workspace))
+    rels: list[str] = []
+    for resolved, root in pairs:
+        try:
+            rel = os.path.relpath(resolved, root).replace(os.sep, "/")
+        except ValueError:
+            return []
+        if rel not in rels:
+            rels.append(rel)
+    return rels
 
 
 def _resolve_roots(cwd: str) -> RepoRoots | None:
@@ -427,9 +435,9 @@ def on_tool_use(data: dict[str, Any]) -> None:
             and tool_name.casefold() in _MODIFIED_FILE_TOOLS
         ):
             for fpath in input_paths:
-                rel = _modified_relpath(fpath, cwd, repo_path)
-                if rel is not None and rel not in modified:
-                    modified.append(rel)
+                for rel in _modified_relpaths(fpath, cwd, repo_path):
+                    if rel not in modified:
+                        modified.append(rel)
 
         conn.execute(
             "UPDATE turns SET tools_used = ?, files_touched = ?, files_modified = ? WHERE id = ?",

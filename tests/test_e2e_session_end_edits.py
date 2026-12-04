@@ -500,21 +500,22 @@ def test_sibling_worktree_edit_matches_decision_file(ec_repo, tmp_path):
         conn.close()
 
 
-def test_symlinked_file_edit_keeps_its_own_path(ec_repo):
-    """An edit through a symlink inside the repo records the path the agent edited, not the link target."""
+def test_symlinked_file_edit_records_link_and_target(ec_repo):
+    """An edit through a file symlink changes the target, which Git reports; a decision may name either path."""
     _prime_repo(ec_repo, {"src/x.py": "x\n"})
     (ec_repo / "alias.py").symlink_to(ec_repo / "src" / "x.py")
     _git(ec_repo, "add", "alias.py")
     _git(ec_repo, "commit", "-m", "alias")
 
     sid = _start_session(ec_repo)
-    pointed = _decision_pointing_at(ec_repo, sid, "alias.py")
+    on_link = _decision_pointing_at(ec_repo, sid, "alias.py")
+    on_target = _decision_pointing_at(ec_repo, sid, "src/x.py")
 
     _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "alias.py")})
 
     conn = get_db(str(ec_repo))
     try:
-        assert _files_modified(conn, sid) == ["alias.py"]
+        assert _files_modified(conn, sid) == ["alias.py", "src/x.py"]
     finally:
         conn.close()
 
@@ -522,7 +523,8 @@ def test_symlinked_file_edit_keeps_its_own_path(ec_repo):
 
     conn = get_db(str(ec_repo))
     try:
-        assert _outcome_rows(conn, pointed["decision_id"]) == [("accepted", "session_end")]
+        assert _outcome_rows(conn, on_link["decision_id"]) == [("accepted", "session_end")]
+        assert _outcome_rows(conn, on_target["decision_id"]) == [("accepted", "session_end")]
     finally:
         conn.close()
 
