@@ -38,14 +38,17 @@ The rule below needs neither. It still meets every user scenario of the spec.
 
 ## Observable behavior
 
-1. **Bridge.** The bridge sends `Stop` only in `before_agent_start` for a new prompt, after the duplicate-prompt guard and before `UserPromptSubmit`, and only when a turn is open. It sends no `Stop` on `turn_end`, `agent_start`, `agent_end`, or `session_shutdown`, and it has no run counter. The duplicate-prompt guard still resets on `turn_end`.
-2. **Capture.** `on_session_end` sets `turn_status = 'completed'` on the session's `in_progress` turns. It changes nothing else in them. So an omp session's last turn completes at SessionEnd without a second hook call inside omp's 2 s `session_shutdown` budget. For Claude Code, `Stop` has already completed every turn, so nothing changes.
+1. **Bridge.** The bridge sends `Stop` only in `before_agent_start` for a new prompt, after the duplicate-prompt guard and before `UserPromptSubmit`, and only when a turn is open. It sends no `Stop` on `turn_end`, `agent_start`, `agent_end`, or `session_shutdown`, and it has no run counter. The duplicate-prompt guard still resets on `turn_end`. A `before_agent_start` with `reason: "revive"` (a revived subagent; empty prompt) sends nothing, as omp's extension guide asks; today it sends an empty `UserPromptSubmit`.
+2. **Capture.** `on_session_end` sets `turn_status = 'completed'` on the session's `in_progress` turns. It changes nothing else in them. So an omp session's last turn completes at SessionEnd without a second hook call inside omp's 2 s `session_shutdown` budget. Claude Code turns whose `Stop` never fired (for example after an interrupt; 200 such turns are in the live database) are also completed from now on. Their tools and files are unchanged.
 3. **Scenarios.**
    - S4 (background wake): the edit lands on the open turn, because nothing closes it before the next prompt.
    - S5 (follow-up): the follow-up's `before_agent_start` completes the earlier turn.
    - A late `agent_end` has no effect in any order.
+   - An async result that arrives after prompt B resumes through `agent.prompt` with no `before_agent_start`, so its tools land on turn B. Inference reads modified files per session, and turn B's later number only widens the window after the surfaced turn.
 4. **Turn status during a session.** An omp turn stays `in_progress` from its prompt until the next prompt or SessionEnd. Today it completes after the first model call. Only PostToolUse decision surfacing reads `in_progress` (`decision_hooks.py:601`, off by default), and with this rule it sees the current prompt's turn for longer, which is correct.
 5. **Extraction on `Stop`.** `session_lifecycle.on_stop` runs extraction. It now runs once per prompt, when the next prompt arrives, not once per model call. SessionEnd still makes its own final attempt.
+6. **Prompt latency.** `Stop` now runs on the awaited `before_agent_start` path, ahead of `UserPromptSubmit`, so each prompt after the first waits for one more hook process (0.18 s measured in a small repository). Today `Stop` runs without waiting, on `turn_end`.
+7. **Source version.** The omp source read for this addendum is commit `10b9b49` (2026-10-21). The installed omp 19.4.2 is newer; its binary contains the `reason: "revive"` path, which the source does not have. Probe P1 checks the event order on the installed version.
 
 ## Safety and consent boundaries
 
@@ -61,6 +64,7 @@ No new outward action. Every change is local: the omp extension's hook calls and
   - Scenario 7: `agent_end` with `willContinue`, `agent_start`, edit, `agent_end`, shutdown. The edit is on turn 1, and no `Stop` was captured before shutdown.
   - Scenario 8: follow-up; two turns, each with its own tool.
   - Scenario 9 (one order): prompt A, `agent_end`, prompt B, A's late `agent_end`, an edit, shutdown. The edit is on turn B.
+  - Scenario 10: prompt A, a tool, `before_agent_start` with `reason: "revive"` and an empty prompt, shutdown. One turn, and no `Stop` or second `UserPromptSubmit` was captured.
 - New E2E test `test_session_end_completes_open_turns`: a turn left `in_progress` becomes `completed` at SessionEnd, and its `tools_used` and `files_modified` are unchanged.
 - Negative controls, replacing the spec's bridge controls:
   - Sending `Stop` on `turn_end`: scenario 6 fails.
