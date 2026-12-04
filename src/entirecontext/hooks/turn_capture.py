@@ -436,8 +436,10 @@ def on_tool_use(data: dict[str, Any]) -> None:
         ):
             for fpath in input_paths:
                 for rel in _modified_relpaths(fpath, cwd, repo_path):
-                    if rel not in modified:
-                        modified.append(rel)
+                    # A symlink's target is a second path; exclusions apply to it too.
+                    if should_skip_file(rel, config) or rel in modified:
+                        continue
+                    modified.append(rel)
 
         conn.execute(
             "UPDATE turns SET tools_used = ?, files_touched = ?, files_modified = ? WHERE id = ?",

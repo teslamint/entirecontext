@@ -566,3 +566,22 @@ def test_dotdot_after_symlinked_dir_follows_the_link(ec_repo, tmp_path):
         assert _files_modified(conn, sid) == ["pkg/x.py"]
     finally:
         conn.close()
+
+
+def test_excluded_symlink_target_is_not_recorded(ec_repo):
+    """Capture exclusions apply to every recorded path, including a symlink's target."""
+    _prime_repo(ec_repo, {"src/x.py": "x\n"})
+    (ec_repo / ".entirecontext" / "config.toml").write_text(
+        CONFIG + '\n[capture.exclusions]\nenabled = true\nfile_patterns = ["*.env"]\n', encoding="utf-8"
+    )
+    (ec_repo / "secret.env").write_text("TOKEN=x\n", encoding="utf-8")
+    (ec_repo / "alias.py").symlink_to(ec_repo / "secret.env")
+
+    sid = _start_session(ec_repo)
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "alias.py")})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _files_modified(conn, sid) == ["alias.py"]
+    finally:
+        conn.close()

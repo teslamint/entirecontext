@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-04
 **Author:** orchestrating session for `sessionend-real-edits`
-**Authorized by:** pending — presented with the ship-approval gate of PR #326
+**Authorized by:** maintainer, first-hand at the ship-approval gate of PR #326, 2026-12-04T12:47:17Z (items 1-4); item 5 was found after that answer and before the merge ran
 
 ## Original contract
 
@@ -16,6 +16,7 @@ Review of PR #326 after the final branch review found four cases the plan did no
 2. Resolving the whole path turned an edit through a file symlink into the target's path only. A decision linked to the symlink's own path never matched. (CodeRabbit review body.)
 3. A first fix kept only the symlink's name. It checked only the symlink's directory, so a symlink to a file in another repository, or outside Git, counted as this project's edit. An early `normpath` also collapsed `..` before a symlinked directory was resolved. (Aggregated advisory.)
 4. An edit through a file symlink changes the target, and Git reports the target's path. Keeping only the symlink's name missed decisions linked to the target. (Post-final review `standalone:branch:1`.)
+5. Recording the target added a second path that the capture `file_patterns` exclusions never checked: an allowed `alias.py` pointing to an excluded `secret.env` stored `secret.env`. (Aggregated advisory, after the ship approval and before the merge ran.)
 
 ## Observable behavior
 
@@ -24,6 +25,7 @@ Review of PR #326 after the final branch review found four cases the plan did no
    - It resolves the directory part as the filesystem does: symlinked directories, `..`, and `/var` against `/private/var`.
    - For a file symlink it returns both the symlink's repo-relative path and the target's repo-relative path.
    - It returns `[]` when the symlink's directory or its target lies outside a checkout of the session's project.
+   - The hook drops any returned path that the capture `file_patterns` exclusions match.
 3. All other paths map as the plan describes.
 
 ## Safety and consent boundaries
@@ -37,9 +39,10 @@ None. No outward action and no new data. The helper is private.
   - `test_symlinked_file_edit_records_link_and_target`: both paths are recorded, and decisions on either get an `accepted` outcome.
   - `test_symlink_into_foreign_repo_is_not_recorded`: symlinks into another repository or outside Git record nothing.
   - `test_dotdot_after_symlinked_dir_follows_the_link`.
+  - `test_excluded_symlink_target_is_not_recorded`: an excluded target is not stored; the allowed symlink path is.
 - Negative controls: each guard removed makes its test or scenario fail.
 
 ## Traceability
 
-- Commits: `5805bf4` (items 1 and 2), `da9b29b` (item 3), and the commit that adds this addendum (item 4).
+- Commits: `5805bf4` (items 1 and 2), `da9b29b` (item 3), `110bfc6` (item 4, and this addendum), and the commit that adds item 5.
 - Affected: plan U2 Interfaces and step 4, plan U3 Produces, ADR 0027 Decision ("relative to the nearest Git checkout that contains it").
