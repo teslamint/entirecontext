@@ -498,3 +498,30 @@ def test_sibling_worktree_edit_matches_decision_file(ec_repo, tmp_path):
         assert _outcome_rows(conn, pointed["decision_id"]) == [("accepted", "session_end")]
     finally:
         conn.close()
+
+
+def test_symlinked_file_edit_keeps_its_own_path(ec_repo):
+    """An edit through a symlink inside the repo records the path the agent edited, not the link target."""
+    _prime_repo(ec_repo, {"src/x.py": "x\n"})
+    (ec_repo / "alias.py").symlink_to(ec_repo / "src" / "x.py")
+    _git(ec_repo, "add", "alias.py")
+    _git(ec_repo, "commit", "-m", "alias")
+
+    sid = _start_session(ec_repo)
+    pointed = _decision_pointing_at(ec_repo, sid, "alias.py")
+
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "alias.py")})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _files_modified(conn, sid) == ["alias.py"]
+    finally:
+        conn.close()
+
+    on_session_end({"session_id": sid, "cwd": str(ec_repo)})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _outcome_rows(conn, pointed["decision_id"]) == [("accepted", "session_end")]
+    finally:
+        conn.close()

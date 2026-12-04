@@ -296,19 +296,28 @@ fire("tool_result", {
   details: { path: "failed-effective.ts" },
   isError: true,
 });
+fire("tool_result", {
+  toolName: "edit",
+  input: { input: "[multi-a.ts#AAAA]\n[multi-b.ts#BBBB]" },
+  details: { perFileResults: [
+    { path: "multi-ok.ts", diff: "+x" },
+    { path: "multi-failed.ts", diff: "", isError: true, errorText: "anchor mismatch" },
+  ] },
+});
 fire("turn_end");
 await handlers.session_shutdown({}, ctx);
 '
 LATE_EDIT_EXPECT='{
   "hooks": ["SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUse",
-            "SessionEnd"],
+            "PostToolUse", "SessionEnd"],
   "turns": [
     {"message": "late edit turn", "tools": ["edit"],
-     "files": ["effective-target.ts"], "status": "completed"}
+     "files": ["effective-target.ts", "multi-ok.ts"], "status": "completed"}
   ],
   "posts": [
     {"path": "effective-target.ts", "is_error": false},
-    {"path": "failed-effective.ts", "is_error": true}
+    {"path": "failed-effective.ts", "is_error": true},
+    {"is_error": false}
   ]
 }'
 

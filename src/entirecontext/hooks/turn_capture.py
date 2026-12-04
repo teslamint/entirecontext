@@ -23,14 +23,17 @@ _TRACKED_INPUT_KEYS = ("file_path", "path", "notebook_path")
 def _modified_relpath(path: str, cwd: str, project_root: str) -> str | None:
     """Return ``path`` relative to its nearest checkout, when that checkout is ``project_root``'s.
 
-    ``path`` may be relative (joined to ``cwd``) or absolute. Symbolic links are
-    resolved, then the nearest ancestor holding a ``.git`` entry decides the
-    checkout, so an edit inside a nested worktree relativizes to the worktree
-    root and the same file yields one repo-relative path in every checkout.
-    A path outside any checkout, or inside another project, returns ``None``.
+    ``path`` may be relative (joined to ``cwd``) or absolute. Its directory is
+    resolved (so ``/var`` and ``/private/var`` agree), but the file name is kept:
+    an edit through a symlink inside the repo records the path the agent edited,
+    which is the path a decision names. The nearest ancestor holding a ``.git``
+    entry decides the checkout, so an edit inside a nested worktree relativizes
+    to the worktree root and the same file yields one repo-relative path in every
+    checkout. A path outside any checkout, or inside another project, returns ``None``.
     """
     candidate = path if os.path.isabs(path) else os.path.join(cwd or "", path)
-    candidate = os.path.realpath(candidate)
+    candidate = os.path.normpath(candidate)
+    candidate = os.path.join(os.path.realpath(os.path.dirname(candidate)), os.path.basename(candidate))
 
     container = os.path.dirname(candidate)
     while not os.path.exists(os.path.join(container, ".git")):

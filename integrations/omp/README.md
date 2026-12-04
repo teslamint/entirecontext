@@ -77,7 +77,8 @@ used:
 - `edit` with `details.path`: `tool_input.path` becomes that path, and stale
   `path`, `file_path` and `edits` keys from `input` are dropped.
 - `edit` with `details.perFileResults`: `tool_input.edits` lists one
-  `{"file_path": ...}` per result.
+  `{"file_path": ...}` per successful result. A section omp marks
+  `isError: true` changed nothing and is left out.
 - Otherwise `edit` keeps omp's normalized `input`.
 - `write`: `tool_input.path` becomes `details.resolvedPath`, or else
   `input.path` with a leading `~` expanded and the path resolved against the

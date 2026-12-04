@@ -162,6 +162,9 @@ function toolInputOf(toolName: string, event: unknown, cwd: string): Record<stri
     if (Array.isArray(perFileResults) && perFileResults.length > 0) {
       const edits: Array<{ file_path: string }> = [];
       for (const result of perFileResults) {
+        // omp's multi-file edit can succeed overall while one section failed;
+        // that section's file was not changed.
+        if (pick(result, "isError") === true) continue;
         const filePath = pick(result, "path");
         if (typeof filePath === "string" && filePath) edits.push({ file_path: filePath });
       }
