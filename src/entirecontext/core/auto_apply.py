@@ -33,15 +33,19 @@ def _collect_session_modified_files(
 ) -> dict[str, set[int]]:
     """Return {relative_file_path: set_of_mutating_turn_numbers}.
 
-    Only includes files from turns where a mutating tool (Edit/Write/NotebookEdit)
-    was used, filtering out pure-read turns.
+    A turn with ``files_modified`` (schema v24) contributes exactly those files.
+    A turn with NULL ``files_modified`` predates the column and keeps the old rule:
+    only turns where a mutating tool (Edit/Write/NotebookEdit) was used, taking
+    every path in ``files_touched``. Pure-read turns are filtered out.
     """
     rows = conn.execute(
         """
-        SELECT files_touched, tools_used, turn_number FROM turns
+        SELECT files_touched, files_modified, tools_used, turn_number FROM turns
         WHERE session_id = ?
-          AND files_touched IS NOT NULL
-          AND TRIM(files_touched) NOT IN ('', '[]')
+          AND (
+              (files_modified IS NOT NULL AND TRIM(files_modified) NOT IN ('', '[]'))
+              OR (files_touched IS NOT NULL AND TRIM(files_touched) NOT IN ('', '[]'))
+          )
         """,
         (session_id,),
     ).fetchall()
@@ -52,12 +56,25 @@ def _collect_session_modified_files(
 
     result: dict[str, set[int]] = {}
     for row in rows:
+        turn_num = row["turn_number"] or 0
+        modified_raw = row["files_modified"]
+        if modified_raw is not None:
+            try:
+                modified = json.loads(modified_raw)
+            except (json.JSONDecodeError, TypeError):
+                modified = None
+            if isinstance(modified, list):
+                for f in modified:
+                    if f:
+                        path = _normalize_file_path(str(f), repo_root)
+                        result.setdefault(path, set()).add(turn_num)
+            continue
+
         tools_raw = row["tools_used"]
         tools = set(json.loads(tools_raw)) if tools_raw else set()
         if not (tools & _MUTATING_TOOLS):
             continue
 
-        turn_num = row["turn_number"] or 0
         raw = row["files_touched"]
         if not raw:
             continue
