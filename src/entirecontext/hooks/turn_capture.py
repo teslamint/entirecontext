@@ -20,33 +20,44 @@ _MODIFIED_FILE_TOOLS = frozenset({"edit", "write", "notebookedit", "multiedit"})
 _TRACKED_INPUT_KEYS = ("file_path", "path", "notebook_path")
 
 
-def _modified_relpath(path: str, cwd: str, project_root: str) -> str | None:
-    """Return ``path`` relative to its nearest checkout, when that checkout is ``project_root``'s.
-
-    ``path`` may be relative (joined to ``cwd``) or absolute. Its directory is
-    resolved (so ``/var`` and ``/private/var`` agree), but the file name is kept:
-    an edit through a symlink inside the repo records the path the agent edited,
-    which is the path a decision names. The nearest ancestor holding a ``.git``
-    entry decides the checkout, so an edit inside a nested worktree relativizes
-    to the worktree root and the same file yields one repo-relative path in every
-    checkout. A path outside any checkout, or inside another project, returns ``None``.
-    """
-    candidate = path if os.path.isabs(path) else os.path.join(cwd or "", path)
-    candidate = os.path.normpath(candidate)
-    candidate = os.path.join(os.path.realpath(os.path.dirname(candidate)), os.path.basename(candidate))
-
-    container = os.path.dirname(candidate)
+def _project_checkout(resolved: str, project_root: str) -> str | None:
+    """Return the root of the nearest checkout holding ``resolved``, when it belongs to ``project_root``."""
+    container = os.path.dirname(resolved)
     while not os.path.exists(os.path.join(container, ".git")):
         parent = os.path.dirname(container)
         if parent == container:
             return None
         container = parent
-
     roots = roots_for_workspace(container)
     if os.path.realpath(roots.project_root) != os.path.realpath(project_root):
         return None
+    return os.path.realpath(roots.workspace_root)
+
+
+def _modified_relpath(path: str, cwd: str, project_root: str) -> str | None:
+    """Return ``path`` relative to its nearest checkout, when that checkout is ``project_root``'s.
+
+    ``path`` may be relative (joined to ``cwd``) or absolute. Its directory is
+    resolved like the filesystem does (symlinked directories and ``..`` alike, so
+    ``/var`` and ``/private/var`` agree), but the file name is kept: an edit
+    through a file symlink records the path the agent edited, as Git does. That
+    symlink's target must also lie in a checkout of the same project. The nearest
+    ancestor holding a ``.git`` entry decides the checkout, so an edit inside a
+    nested worktree relativizes to the worktree root and the same file yields one
+    repo-relative path in every checkout. A path outside any checkout, or inside
+    another project, returns ``None``.
+    """
+    raw = path if os.path.isabs(path) else os.path.join(cwd or "", path)
+    candidate = os.path.join(os.path.realpath(os.path.dirname(raw)), os.path.basename(raw))
+
+    workspace = _project_checkout(candidate, project_root)
+    if workspace is None:
+        return None
+    target = os.path.realpath(candidate)
+    if target != candidate and _project_checkout(target, project_root) is None:
+        return None
     try:
-        rel = os.path.relpath(candidate, os.path.realpath(roots.workspace_root))
+        rel = os.path.relpath(candidate, workspace)
     except ValueError:
         return None
     return rel.replace(os.sep, "/")

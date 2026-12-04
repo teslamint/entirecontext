@@ -525,3 +525,42 @@ def test_symlinked_file_edit_keeps_its_own_path(ec_repo):
         assert _outcome_rows(conn, pointed["decision_id"]) == [("accepted", "session_end")]
     finally:
         conn.close()
+
+
+def test_symlink_into_foreign_repo_is_not_recorded(ec_repo, tmp_path):
+    """A symlink inside the repo whose target lives in another repository is not this project's edit."""
+    _prime_repo(ec_repo, {"src/x.py": "x\n"})
+    foreign = tmp_path / "foreign"
+    (foreign / "src").mkdir(parents=True)
+    (foreign / "src" / "y.py").write_text("y\n", encoding="utf-8")
+    _git_init(foreign)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("o\n", encoding="utf-8")
+    (ec_repo / "foreign_alias.py").symlink_to(foreign / "src" / "y.py")
+    (ec_repo / "outside_alias.txt").symlink_to(outside)
+
+    sid = _start_session(ec_repo)
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "foreign_alias.py")})
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "outside_alias.txt")})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _files_modified(conn, sid) == []
+    finally:
+        conn.close()
+
+
+def test_dotdot_after_symlinked_dir_follows_the_link(ec_repo, tmp_path):
+    """``..`` after a symlinked directory resolves from the link's target, as the filesystem does."""
+    _prime_repo(ec_repo, {"src/x.py": "x\n", "pkg/sub/z.py": "z\n", "pkg/x.py": "px\n"})
+    (ec_repo / "src" / "sublink").symlink_to(ec_repo / "pkg" / "sub")
+
+    sid = _start_session(ec_repo)
+    # src/sublink/../x.py is pkg/x.py on disk; normalizing first would wrongly give src/x.py.
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "src" / "sublink") + "/../x.py"})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _files_modified(conn, sid) == ["pkg/x.py"]
+    finally:
+        conn.close()
