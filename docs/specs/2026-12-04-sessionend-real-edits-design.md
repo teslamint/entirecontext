@@ -1,6 +1,6 @@
 ---
 title: SessionEnd Inference Sees Real Edits
-status: draft
+status: approved
 date: 2026-12-04
 schema: spec/v1
 ---
