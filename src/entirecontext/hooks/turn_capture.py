@@ -34,8 +34,8 @@ def _project_checkout(resolved: str, project_root: str) -> str | None:
     return os.path.realpath(roots.workspace_root)
 
 
-def _modified_relpaths(path: str, cwd: str, project_root: str) -> list[str]:
-    """Return the repo-relative paths that an edit of ``path`` changed in ``project_root``'s checkouts.
+def _modified_paths(path: str, cwd: str, project_root: str) -> list[tuple[str, str]]:
+    """Return ``(absolute, repo_relative)`` for each file an edit of ``path`` changed in ``project_root``.
 
     ``path`` may be relative (joined to ``cwd``) or absolute. Its directory is
     resolved like the filesystem does (symlinked directories and ``..`` alike, so
@@ -60,15 +60,15 @@ def _modified_relpaths(path: str, cwd: str, project_root: str) -> list[str]:
         if target_workspace is None:
             return []
         pairs.append((target, target_workspace))
-    rels: list[str] = []
+    out: list[tuple[str, str]] = []
     for resolved, root in pairs:
         try:
             rel = os.path.relpath(resolved, root).replace(os.sep, "/")
         except ValueError:
             return []
-        if rel not in rels:
-            rels.append(rel)
-    return rels
+        if all(rel != seen for _, seen in out):
+            out.append((resolved, rel))
+    return out
 
 
 def _resolve_roots(cwd: str) -> RepoRoots | None:
@@ -435,11 +435,13 @@ def on_tool_use(data: dict[str, Any]) -> None:
             and tool_name.casefold() in _MODIFIED_FILE_TOOLS
         ):
             for fpath in input_paths:
-                for rel in _modified_relpaths(fpath, cwd, repo_path):
-                    # A symlink's target is a second path; exclusions apply to it too.
-                    if should_skip_file(rel, config) or rel in modified:
-                        continue
-                    modified.append(rel)
+                paths = _modified_paths(fpath, cwd, repo_path)
+                # An edit that changed an excluded file records nothing, whichever form the pattern matches.
+                if any(should_skip_file(p, config) for pair in paths for p in pair):
+                    continue
+                for _, rel in paths:
+                    if rel not in modified:
+                        modified.append(rel)
 
         conn.execute(
             "UPDATE turns SET tools_used = ?, files_touched = ?, files_modified = ? WHERE id = ?",

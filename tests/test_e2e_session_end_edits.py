@@ -568,20 +568,37 @@ def test_dotdot_after_symlinked_dir_follows_the_link(ec_repo, tmp_path):
         conn.close()
 
 
-def test_excluded_symlink_target_is_not_recorded(ec_repo):
-    """Capture exclusions apply to every recorded path, including a symlink's target."""
+@pytest.mark.parametrize(
+    "patterns", ['["*.env", "*/secrets/*"]', '["**/.env", "*/secrets/*"]', '[".env", "secrets/*"]']
+)
+def test_edit_of_excluded_file_records_nothing(ec_repo, patterns):
+    """An edit that changed an excluded file records no path, through a symlink or directly, whatever the pattern form."""
     _prime_repo(ec_repo, {"src/x.py": "x\n"})
     (ec_repo / ".entirecontext" / "config.toml").write_text(
-        CONFIG + '\n[capture.exclusions]\nenabled = true\nfile_patterns = ["*.env"]\n', encoding="utf-8"
+        CONFIG + f"\n[capture.exclusions]\nenabled = true\nfile_patterns = {patterns}\n", encoding="utf-8"
     )
-    (ec_repo / "secret.env").write_text("TOKEN=x\n", encoding="utf-8")
-    (ec_repo / "alias.py").symlink_to(ec_repo / "secret.env")
+    (ec_repo / ".env").write_text("TOKEN=x\n", encoding="utf-8")
+    (ec_repo / "secrets").mkdir()
+    (ec_repo / "secrets" / "key").write_text("k\n", encoding="utf-8")
+    (ec_repo / "alias.py").symlink_to(ec_repo / ".env")
+    (ec_repo / "keyalias.py").symlink_to(ec_repo / "secrets" / "key")
 
     sid = _start_session(ec_repo)
-    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "alias.py")})
+    pointed = _decision_pointing_at(ec_repo, sid, "alias.py")
+    for name in ("alias.py", "keyalias.py", ".env", "secrets/key"):
+        _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / name)})
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "src" / "x.py")})
 
     conn = get_db(str(ec_repo))
     try:
-        assert _files_modified(conn, sid) == ["alias.py"]
+        assert _files_modified(conn, sid) == ["src/x.py"]
+    finally:
+        conn.close()
+
+    on_session_end({"session_id": sid, "cwd": str(ec_repo)})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _outcome_rows(conn, pointed["decision_id"]) == []
     finally:
         conn.close()
