@@ -390,7 +390,7 @@ Source:
 
 **Layer 1: Capture-time exclusion** (`capture.exclusions`)
 - `content_patterns`: regex list — skip an entire turn if the user message matches
-- `file_patterns`: glob list — exclude file paths from `files_touched` tracking; an edit that matches records no `files_modified` path
+- `file_patterns`: glob list — exclude file paths from `files_touched` tracking; an edit that matches records no `files_modified` path. Patterns match with `fnmatch`, where `*` also matches `/`. Write an absolute pattern with the resolved path (for example `/private/var/...` on macOS, not `/var/...`), because symlink targets are checked only in resolved form
 - `tool_names`: exact match list — skip tool usage recording
 - `redact_patterns`: regex list — replace matches with `[FILTERED]` before DB storage
 - The `enabled` flag gates all exclusion behavior
