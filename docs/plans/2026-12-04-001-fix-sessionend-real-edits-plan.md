@@ -2,7 +2,8 @@
 schema: plan/v1
 title: SessionEnd Inference Sees Real Edits
 type: fix
-status: draft
+status: approved
+body_seal: eaf25376866bbe340f71216d26126e1b77f1a846d37551b3e10f28cd7001be54
 date: 2026-12-04
 execution: code
 origin: docs/specs/2026-12-04-sessionend-real-edits-design.md

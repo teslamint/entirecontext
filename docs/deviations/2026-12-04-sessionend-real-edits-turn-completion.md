@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-04
 **Author:** orchestrating session for `sessionend-real-edits`
-**Authorized by:** pending — the maintainer approves this addendum together with the plan
+**Authorized by:** maintainer, first-hand at the release-loop plan-approval gate, 2026-12-04T05:48:09Z
 
 ## Original contract
 
