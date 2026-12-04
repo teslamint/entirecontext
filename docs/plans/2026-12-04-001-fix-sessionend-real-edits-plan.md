@@ -190,7 +190,7 @@ Files:
   Test: integrations/omp/verify.sh through `tests/test_omp_bridge.py`
 
 Interfaces:
-  Consumes: omp events `session_start`, `before_agent_start {prompt}`, `tool_result {toolName, input, details, isError}`, `turn_end`, `agent_end {willContinue?, awaitingAsyncWork?}` (used only by test scenarios), `session_shutdown`; the EC hook handler with a JSON payload on stdin.
+  Consumes: omp events `session_start`, `before_agent_start {prompt, reason?}`, `tool_result {toolName, input, details, isError}`, `turn_end`, `agent_end {willContinue?, awaitingAsyncWork?}` (used only by test scenarios), `session_shutdown`; the EC hook handler with a JSON payload on stdin.
   Produces: hook payloads. `PostToolUse` gains `is_error: boolean`; for `edit` its `tool_input` gains `path` (one file) or `edits: [{file_path}]` (several) from `details`; for `write` its `tool_input.path` is `details.resolvedPath`, or the `~`-expanded `input.path` resolved against `ctx.cwd`, and is omitted when it contains `://`. `Stop` is sent only from `before_agent_start` for a new prompt while a turn is open.
 
 Test scenarios:
@@ -202,16 +202,17 @@ Test scenarios:
     - 7 background wake (Covers S4): prompt, `agent_end {willContinue: true, awaitingAsyncWork: true}`, `agent_start`, `edit` result, `agent_end`, shutdown; the edit is on turn 1, and no `Stop` is among the captures.
     - 8 follow-up (Covers S5): prompt A, `bash` result, prompt B, `read` result, `agent_end`, shutdown; turn A lists only `bash`, turn B only `read`.
     - 9 late `agent_end` (Covers S5): prompt A, `agent_end`, prompt B, A's late `agent_end`, `edit` result, shutdown; the edit is on turn B.
+    - 10 revive: prompt A, a tool, `before_agent_start {prompt: "", reason: "revive"}`, shutdown; one turn, and the captures hold no `Stop` and one `UserPromptSubmit`.
   edge: scenario 6's failed edit.
   error: scenario 4 (no `ec` on PATH) still exits cleanly.
 
 Steps:
-  1. Add scenarios 6-9 and change scenarios 1-3 as listed. Each assertion script also reads `files_modified`. Write `tests/test_omp_bridge.py`. Install the omp dev dependencies from its lock file in `integrations/omp` with npm.
-  2. Run the verify script (first line of the U3 checks); confirm scenarios 3, 6, 7, 8 and 9 fail on the current bridge (it sends `Stop` on `turn_end`).
-  3. In `index.ts`: add the per-session `openTurn` map; remove `Stop` from `turn_end`; in `before_agent_start`, after the duplicate check, send `Stop` when `openTurn` is true, then `UserPromptSubmit`, then set `openTurn`; build `tool_input` paths and `is_error` in the `tool_result` handler; delete the flag in `session_shutdown`. Keep the duplicate-prompt reset on `turn_end`.
-  4. Update the README event table (`before_agent_start` → `Stop` for the open turn, then `UserPromptSubmit`; `turn_end` resets the duplicate guard only; SessionEnd completes the last turn) and the ordering section.
+  1. Add scenarios 6-10 and change scenarios 1-3 as listed. Each assertion script also reads `files_modified`. Write `tests/test_omp_bridge.py`. Install the omp dev dependencies from its lock file in `integrations/omp` with npm.
+  2. Run the verify script (first line of the U3 checks); confirm scenarios 3, 6, 7, 8, 9 and 10 fail on the current bridge (it sends `Stop` on `turn_end` and a `UserPromptSubmit` on revive).
+  3. In `index.ts`: add the per-session `openTurn` map; return early from `before_agent_start` when `reason` is `"revive"`; remove `Stop` from `turn_end`; in `before_agent_start`, after the duplicate check, send `Stop` when `openTurn` is true, then `UserPromptSubmit`, then set `openTurn`; build `tool_input` paths and `is_error` in the `tool_result` handler; delete the flag in `session_shutdown`. Keep the duplicate-prompt reset on `turn_end`.
+  4. Update the README event table (`before_agent_start` → `Stop` for the open turn, then `UserPromptSubmit`; revive sends nothing; `turn_end` resets the duplicate guard only; SessionEnd completes the last turn) and the ordering section, including the extra hook wait per prompt that the addendum's item 6 describes.
   5. Run the U3 checks; all pass.
-  6. Negative controls, with the same guard as U2 step 8: send `Stop` on `turn_end` (scenario 6 fails); send `Stop` on every `agent_end` (scenarios 7 and 9 fail); remove the `Stop` before a new prompt (scenario 8 fails); send `Stop` before the duplicate check (scenario 3 fails).
+  6. Negative controls, with the same guard as U2 step 8: send `Stop` on `turn_end` (scenario 6 fails); send `Stop` on every `agent_end` (scenarios 7 and 9 fail); remove the `Stop` before a new prompt (scenario 8 fails); send `Stop` before the duplicate check (scenario 3 fails); remove the revive early return (scenario 10 fails).
   7. Commit with the subject: fix(omp): complete EC turns per prompt, not per model call.
 
 ```bash implementation-only reason=u3-checks
@@ -263,16 +264,16 @@ Probes:
       2. Start omp in RPC mode in that directory with the normal agent directory (for credentials), `--no-session`, `--no-extensions`, and the branch's `integrations/omp/extension/index.ts` loaded with the extension flag.
       3. Send a prompt that reads `a.txt`, edits it, starts a 3-second background shell job, and edits `a.txt` again after the job result.
       4. While it runs, send a second prompt as an RPC prompt with streaming behavior followUp; after both finish, stop omp.
-      5. Run a checker over the captures that prints SC6-PASS only when each prompt has exactly one UserPromptSubmit, no Stop falls between the first edit's PostToolUse and the wake edit's PostToolUse, and the second UserPromptSubmit directly follows a Stop.
+      5. Run a checker over the captures that prints SC6-PASS only when all of these hold: each user prompt has exactly one UserPromptSubmit; at least two edit PostToolUse captures exist, the second after the background job's result; no Stop falls between the first and the second edit; and the second prompt's UserPromptSubmit directly follows a Stop. Record the time from each Stop spawn to the following UserPromptSubmit spawn.
     expected: stdout contains SC6-PASS
     fallback: none
     evidence: .release-loop/runs/sessionend-real-edits/evidence/U4/probe-P1-<attempt>.md
   P2:
     command: procedure
     steps:
-      1. Copy the main checkout's database with the SQLite backup command into a disposable Git repository whose project row is retargeted to the copy's resolved path, with HOME set to a temporary directory.
+      1. Copy the main checkout's database with the SQLite backup command into a disposable Git repository. In the copy, retarget the project row and every `sessions.workspace_root` to the copy's resolved path. Write a copy `config.toml` that keeps `[decisions] infer_applied_on_session_end` on and turns off `checkpoint_on_session_end`, `auto_distill`, `intent_summary`, `auto_extract`, `auto_sync`, `auto_embed` and `assess_enrich_on_session_end`, so SessionEnd neither calls a model nor writes outside the copy. Set HOME to a temporary directory.
       2. In that copy, pick the most recent ended omp session that has decision selections, and mark it not ended.
-      3. Time the branch's EC hook handler for SessionEnd on that session as a subprocess, and print SC5-PASS when it exits 0 in under 2 s.
+      3. Time the branch's EC hook handler for SessionEnd on that session as a subprocess. Print SC5-PASS when it exits 0 in under 2 s, the copy's database gained the expected rows only, and the main checkout's `git status` and database modification time are unchanged.
     expected: stdout contains SC5-PASS
     fallback: none
     evidence: .release-loop/runs/sessionend-real-edits/evidence/U4/probe-P2-<attempt>.md
@@ -296,6 +297,8 @@ Probes:
 ## Verification procedure
 
 - Each unit: its tests fail before the change and pass after.
+- `tests/test_validate_plan.py::test_governed_plan_satisfies_its_contract` runs `validate` on this plan. It fails until U3 creates `tests/test_omp_bridge.py`, because that is the last plan test to appear. The U1 and U2 checks do not run it; the U4 repository gate does, after U3.
+- SC5 excludes SessionEnd steps this change does not touch. With the live config, `intent_summary` makes a model call, and earlier SessionEnd runs lasted 2.6 s to 9.8 s before this change (AAR file time minus `ended_at`). P2 times SessionEnd with those steps off.
 - Pre-implementation baseline, recorded before U1: the schema is v23, no source file names `files_modified`, and the bridge sends `Stop` on `turn_end`. The validator checks this recorded evidence and does not rerun it.
 
 ```bash plan-check id=baseline-schema-v23 expected-status=0 evidence=docs/plans/evidence/2026-12-04-001-fix-sessionend-real-edits-plan-bd2dfae886bb/baseline-schema-v23.json
