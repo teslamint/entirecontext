@@ -21,7 +21,7 @@ No `session_end` row has been written since 2026-08-30. The stable gate in ADR 0
 
 Schema v24 adds one nullable column, `turns.files_modified`. It is a JSON array of repo-relative paths that a successful edit or write changed in that turn.
 
-- The PostToolUse hook fills it. A tool counts when its name, compared without case, is `edit`, `write`, `notebookedit` or `multiedit`, and the payload does not set `is_error`. Each path is stored relative to the nearest Git checkout that contains it, only when that checkout belongs to the session's project.
+- The PostToolUse hook fills it. A tool counts when its name, compared without case, is `edit`, `write`, `notebookedit` or `multiedit`, and the payload's `is_error` is not `true`. Each path is stored relative to the nearest Git checkout that contains it, only when that checkout belongs to the session's project.
 - Each new turn starts with `[]`.
 - SessionEnd inference uses `files_modified` when it is not NULL.
 - Turns recorded before v24 have NULL and keep the old rule exactly, so `ec session backfill-applied` gives the same rows for old sessions.

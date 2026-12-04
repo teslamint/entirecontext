@@ -8,10 +8,17 @@ import pytest
 
 from entirecontext.db.connection import get_memory_db
 from entirecontext.db.migration import apply_migrations, get_current_version, init_schema
+from entirecontext.db.schema import SCHEMA_VERSION
 
 
 def _turn_columns(conn) -> set[str]:
     return {row[1] for row in conn.execute("PRAGMA table_info(turns)")}
+
+
+def _files_modified_definition(conn) -> tuple:
+    """(type, notnull, default) of `turns.files_modified`; position differs by design."""
+    row = next(r for r in conn.execute("PRAGMA table_info(turns)") if r[1] == "files_modified")
+    return (row[2], row[3], row[4])
 
 
 @pytest.fixture
@@ -65,3 +72,15 @@ def test_v24_rolls_back_when_version_insert_fails(v23_db):
 
     assert "files_modified" not in _turn_columns(v23_db)
     assert get_current_version(v23_db) == 23
+
+
+def test_fresh_schema_matches_migrated_v24(v23_db):
+    apply_migrations(v23_db, 23, 24)
+    fresh = get_memory_db()
+    try:
+        init_schema(fresh)
+        assert _files_modified_definition(fresh) == ("TEXT", 0, None)
+        assert _files_modified_definition(fresh) == _files_modified_definition(v23_db)
+        assert get_current_version(fresh) == SCHEMA_VERSION
+    finally:
+        fresh.close()

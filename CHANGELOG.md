@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- SessionEnd inference now counts only the files a turn changed. Schema v24 adds `turns.files_modified`, filled by successful edit and write tools (any letter case) with repo-relative paths, so a file the agent only read no longer counts as modified, and an edit in a linked worktree matches the decision's file. Turns recorded before v24 keep the old rule. See ADR 0027.
+- SessionEnd inference now sees omp edits and counts only the files a turn changed. Before, omp edits were never recorded, so omp sessions wrote no `session_end` application or outcome. Schema v24 adds `turns.files_modified`, filled by successful edit and write tools (any letter case) with repo-relative paths, so a file the agent only read no longer counts as modified, and an edit in a linked worktree matches the decision's file. Turns recorded before v24 keep the old rule. See ADR 0027.
 
 ## [0.20.0] - 2026-12-03
 
