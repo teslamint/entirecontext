@@ -1,0 +1,16 @@
+{
+  "actual_status": 0,
+  "check_id": "baseline-schema-v23",
+  "command": "set -euo pipefail\ngrep -q '^SCHEMA_VERSION = 23$' src/entirecontext/db/schema.py\ntest -z \"$(git grep -l 'files_modified' -- src integrations || true)\"\ngrep -A6 'pi.on(\"turn_end\"' integrations/omp/extension/index.ts | grep -q '\"Stop\"'\n",
+  "command_sha256": "8ab140d5af5afea472148e84d2753f25f4c11cae39bbdc8008347ff8ef367081",
+  "expected_status": 0,
+  "output": "",
+  "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "plan": "docs/plans/2026-12-04-001-fix-sessionend-real-edits-plan.md",
+  "plan_sha256": "ec989b7f47ccd57d10cc3a8076eb28b1f88f7b146026295920bf6986276d8f9d",
+  "record_sha256": "f0672a30986976ca032cbeab71a80f1a1f282184913d8ccc2697162dd5eec6ed",
+  "recorded_at": "2026-12-04T04:38:14.679100+00:00",
+  "schema": "plan-check/v1",
+  "spec": "docs/specs/2026-12-04-sessionend-real-edits-design.md",
+  "spec_sha256": "4c6d6beb135b58d7b50675a8747920d09b41861a08b412889f8f699752438804"
+}
