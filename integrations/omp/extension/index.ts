@@ -30,7 +30,7 @@
  * agent runs instead is unreliable, because omp sends `agent_end`
  * fire-and-forget and gives it no run identity, so a late `agent_end` looks
  * the same as a follow-up. Opening a turn here and closing it at the next
- * prompt needs neither signal; see docs/deviation/
+ * prompt needs neither signal; see docs/deviations/
  * 2026-12-04-sessionend-real-edits-turn-completion.md.
  *
  * Per-session ordering: EC's turn state machine requires PostToolUse to land
