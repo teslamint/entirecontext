@@ -16,7 +16,7 @@ Review of PR #326 after the final branch review found four cases the plan did no
 2. Resolving the whole path turned an edit through a file symlink into the target's path only. A decision linked to the symlink's own path never matched. (CodeRabbit review body.)
 3. A first fix kept only the symlink's name. It checked only the symlink's directory, so a symlink to a file in another repository, or outside Git, counted as this project's edit. An early `normpath` also collapsed `..` before a symlinked directory was resolved. (Aggregated advisory.)
 4. An edit through a file symlink changes the target, and Git reports the target's path. Keeping only the symlink's name missed decisions linked to the target. (Post-final review `standalone:branch:1`.)
-5. Recording the target added a second path that the capture `file_patterns` exclusions never checked: an allowed `alias.py` pointing to an excluded `secret.env` stored a path for an edit of an excluded file. A check of only the repository-relative form also missed patterns written for absolute paths, such as `*/secrets/*`. (Aggregated advisory and review `standalone:branch:3`, after the ship approval and before the merge ran.)
+5. Recording the target added a second path that the capture `file_patterns` exclusions never checked: an allowed `alias.py` pointing to an excluded `secret.env` stored a path for an edit of an excluded file. A check of only the repository-relative form also missed patterns written for absolute paths, such as `*/secrets/*`. The helper also dropped a target whose repository-relative name equalled the link's (a symlink into the same path of another linked worktree), so that target's absolute form was never checked. (Aggregated advisory, review `standalone:branch:3`, and CodeRabbit on `d4e9404`, after the ship approval and before the merge ran.)
 
 ## Observable behavior
 
@@ -40,9 +40,10 @@ None. No outward action and no new data. The helper is private.
   - `test_symlink_into_foreign_repo_is_not_recorded`: symlinks into another repository or outside Git record nothing.
   - `test_dotdot_after_symlinked_dir_follows_the_link`.
   - `test_edit_of_excluded_file_records_nothing`: for relative, absolute-style and `**` patterns, edits of excluded files, directly or through a symlink, store no path and give a decision on the symlink no outcome.
+  - `test_excluded_target_with_same_relative_name_in_linked_worktree`: a symlink to the same relative path in an excluded linked worktree records no path.
 - Negative controls: each guard removed makes its test or scenario fail.
 
 ## Traceability
 
-- Commits: `5805bf4` (items 1 and 2), `da9b29b` (item 3), `110bfc6` (item 4, and this addendum), `c8898b1` (item 5, partial), and the commit that completes item 5.
+- Commits: `5805bf4` (items 1 and 2), `da9b29b` (item 3), `110bfc6` (item 4, and this addendum), `c8898b1` and `d4e9404` (item 5, partial), and the commit that completes item 5.
 - Affected: plan U2 Interfaces and step 4, plan U3 Produces, ADR 0027 Decision ("relative to the nearest Git checkout that contains it").

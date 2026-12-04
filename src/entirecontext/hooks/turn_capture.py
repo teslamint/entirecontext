@@ -66,8 +66,8 @@ def _modified_paths(path: str, cwd: str, project_root: str) -> list[tuple[str, s
             rel = os.path.relpath(resolved, root).replace(os.sep, "/")
         except ValueError:
             return []
-        if all(rel != seen for _, seen in out):
-            out.append((resolved, rel))
+        # Keep every pair: two checkouts can share a relative name, and each absolute form needs the exclusion check.
+        out.append((resolved, rel))
     return out
 
 

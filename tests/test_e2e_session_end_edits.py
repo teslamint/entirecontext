@@ -602,3 +602,25 @@ def test_edit_of_excluded_file_records_nothing(ec_repo, patterns):
         assert _outcome_rows(conn, pointed["decision_id"]) == []
     finally:
         conn.close()
+
+
+def test_excluded_target_with_same_relative_name_in_linked_worktree(ec_repo, tmp_path):
+    """A symlink to the same relative path in another linked worktree is still checked against exclusions."""
+    _prime_repo(ec_repo, {"src/x.py": "x\n", "src/ok.py": "ok\n"})
+    private = tmp_path / "private-wt"
+    _git(ec_repo, "worktree", "add", "-b", "private", str(private))
+    (ec_repo / ".entirecontext" / "config.toml").write_text(
+        CONFIG + '\n[capture.exclusions]\nenabled = true\nfile_patterns = ["*/private-wt/*"]\n', encoding="utf-8"
+    )
+    (ec_repo / "src" / "x.py").unlink()
+    (ec_repo / "src" / "x.py").symlink_to(private / "src" / "x.py")
+
+    sid = _start_session(ec_repo)
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "src" / "x.py")})
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "src" / "ok.py")})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _files_modified(conn, sid) == ["src/ok.py"]
+    finally:
+        conn.close()
