@@ -51,6 +51,11 @@ if [[ ! -x "$EC_BIN" ]]; then
   echo "FAIL[setup]: no ec console script at $EC_BIN" >&2
   exit 1
 fi
+EC_ORIGIN="$("$EC_PYTHON" -c 'import entirecontext, os; print(os.path.realpath(entirecontext.__file__))')"
+if [[ "$EC_ORIGIN" != "$(cd "$PROJECT_DIR" && pwd -P)/src/entirecontext/"* ]]; then
+  echo "FAIL[setup]: entirecontext resolves to $EC_ORIGIN, not this checkout" >&2
+  exit 1
+fi
 
 # Captures are journalled in emission order: the shim appends
 # "<hook>\t<file>" to journal.txt, so replay and assertions never infer order
@@ -93,7 +98,7 @@ run_scenario() {
   printf '%s' "$drive_script" > "$work/drive.mjs"
 
   (cd "$repo" && git init -q && git config user.email t@example.com && git config user.name Test && git commit --allow-empty -q -m init)
-  (cd "$repo" && ec init >/dev/null 2>&1)
+  (cd "$repo" && "$EC_BIN" init >/dev/null 2>&1)
 
   session_id="verify-$name-$(date +%s)-$$"
   PATH="$fakebin:$PATH" bun "$work/drive.mjs" "$SRC_DIR" "$repo" "$session_id"
@@ -341,6 +346,29 @@ FOLLOW_UP_EXPECT='{
   ]
 }'
 
+WRITE_PATHS_DRIVE="$DRIVE_PRELUDE"'
+await fire("before_agent_start", { prompt: "write paths" });
+fire("tool_result", { toolName: "write", input: { path: "rel.txt" }, details: { resolvedPath: `${cwd}/resolved.txt` } });
+fire("tool_result", { toolName: "write", input: { path: "sub/relative.txt" } });
+fire("tool_result", { toolName: "write", input: { path: "local://notes.md" } });
+fire("tool_result", { toolName: "write", input: { path: "rel.txt" }, details: { resolvedPath: "xd://ask" } });
+await handlers.session_shutdown({}, ctx);
+'
+WRITE_PATHS_EXPECT='{
+  "hooks": ["SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUse",
+            "PostToolUse", "PostToolUse", "SessionEnd"],
+  "turns": [
+    {"message": "write paths", "tools": ["write"],
+     "files": ["resolved.txt", "sub/relative.txt"], "status": "completed"}
+  ],
+  "posts": [
+    {"is_error": false},
+    {"is_error": false},
+    {"path": null, "is_error": false},
+    {"path": null, "is_error": false}
+  ]
+}'
+
 LATE_AGENT_END_DRIVE="$DRIVE_PRELUDE"'
 await fire("before_agent_start", { prompt: "late end A" });
 fire("agent_end", {});
@@ -382,6 +410,7 @@ run_scenario dedup-retry-collapse "$DEDUP_RETRY_DRIVE" "$DEDUP_RETRY_EXPECT"
 run_scenario late-edit "$LATE_EDIT_DRIVE" "$LATE_EDIT_EXPECT"
 run_scenario bg-wake "$BG_WAKE_DRIVE" "$BG_WAKE_EXPECT"
 run_scenario follow-up "$FOLLOW_UP_DRIVE" "$FOLLOW_UP_EXPECT"
+run_scenario write-paths "$WRITE_PATHS_DRIVE" "$WRITE_PATHS_EXPECT"
 run_scenario late-agent-end "$LATE_AGENT_END_DRIVE" "$LATE_AGENT_END_EXPECT"
 run_scenario revive "$REVIVE_DRIVE" "$REVIVE_EXPECT"
 

@@ -167,22 +167,24 @@ function toolInputOf(toolName: string, event: unknown, cwd: string): Record<stri
       }
       return { ...rest, edits };
     }
+    // No details (omp reports no file outcome): keep omp's normalised input,
+    // whose `path` comes from the edit's own `[path#TAG]` header.
     return input;
   }
 
   if (lowered === "write") {
     const { path: _unnormalised, ...rest } = input;
     const resolvedPath = pick(details, "resolvedPath");
-    const candidate =
+    const raw =
       typeof resolvedPath === "string" && resolvedPath
         ? resolvedPath
-        : typeof input.path === "string" && input.path
-          ? expandTarget(input.path, cwd)
+        : typeof input.path === "string"
+          ? input.path
           : "";
-    // URLs are not files: EC would skip them anyway, and carrying one invites
-    // treating a remote identifier as a repository-relative path.
-    if (!candidate || candidate.includes("://")) return rest;
-    return { ...rest, path: candidate };
+    // URLs are not files. Test the raw value: path.resolve collapses `//`, so
+    // `local://x` would no longer contain `://` after resolution.
+    if (!raw || raw.includes("://")) return rest;
+    return { ...rest, path: raw === resolvedPath ? raw : expandTarget(raw, cwd) };
   }
 
   return input;
@@ -355,10 +357,12 @@ export default function entirecontext(pi: ExtensionHost): void {
     lastPromptBySession.set(sessionId, prompt);
 
     const cwd = cwdOf(ctx);
-    // Complete the previous prompt's turn before this one opens, and wait:
-    // the queue must drain first so its PostToolUse calls land on it.
+    // Complete the previous prompt's turn before this one opens. Queue both
+    // hooks back to back: the per-session FIFO runs Stop after every pending
+    // PostToolUse and before UserPromptSubmit, and no PostToolUse can slip in
+    // between them while Stop runs.
     if (openTurns.has(sessionId)) {
-      await queueHook(pi, sessionId, "Stop", {
+      emitQueuedHook(pi, sessionId, "Stop", {
         session_id: sessionId,
         cwd,
         timestamp: new Date().toISOString(),

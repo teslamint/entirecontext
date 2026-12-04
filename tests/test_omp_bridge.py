@@ -21,15 +21,14 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VERIFY_SCRIPT = REPO_ROOT / "integrations" / "omp" / "verify.sh"
 
-# A warm run takes about thirteen seconds. This allowance pays for a cold uv
-# sync and a slow CI disk, while still bounding a wedged hook process.
-VERIFY_TIMEOUT_SECONDS = 671
+# A warm run takes about fifteen seconds; a cold `uv` sync adds more.
+VERIFY_TIMEOUT_SECONDS = 180
 
-HAVE_PREREQUISITES = shutil.which("bun") is not None and shutil.which("uv") is not None
+HAVE_PREREQUISITES = all(shutil.which(tool) is not None for tool in ("bun", "uv", "jq"))
 
 pytestmark = pytest.mark.skipif(
     not HAVE_PREREQUISITES,
-    reason="omp bridge E2E needs bun and uv on PATH",
+    reason="omp bridge E2E needs bun, uv and jq on PATH",
 )
 
 

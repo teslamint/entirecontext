@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - SessionEnd inference now sees omp edits and counts only the files a turn changed. Before, omp edits were never recorded, so omp sessions wrote no `session_end` application or outcome. Schema v24 adds `turns.files_modified`, filled by successful edit and write tools (any letter case) with repo-relative paths, so a file the agent only read no longer counts as modified, and an edit in a linked worktree matches the decision's file. Turns recorded before v24 keep the old rule. See ADR 0027.
-- An omp turn now completes at the next prompt, not at the end of each model call, and SessionEnd completes the last one. A background wake or a tool result that arrives after `turn_end` therefore keeps its turn instead of vanishing, an edit reports the path it really wrote (`details.path` or `perFileResults`) and whether it failed, and a revived subagent announcement sends no hook. See `docs/deviations/2026-12-04-sessionend-real-edits-turn-completion.md`.
+- An omp turn now completes at the next prompt, not at the end of each model call, and SessionEnd completes the last one. A background wake or a tool result that arrives after `turn_end` therefore keeps its turn instead of vanishing, an edit or write reports the path it really wrote (`details.path`, `perFileResults` or `resolvedPath`; a URL target carries no path) and whether it failed, and a revived subagent announcement sends no hook. See `docs/deviations/2026-12-04-sessionend-real-edits-turn-completion.md`.
 
 ## [0.20.0] - 2026-12-03
 

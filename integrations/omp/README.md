@@ -159,13 +159,15 @@ bun -e 'const m = await import("./extension/index.ts"); console.log(typeof m.def
 The end-to-end check drives the real extension with a synthetic `pi` host.
 It captures the JSON payloads that the extension sends through a fake `ec`
 shim on `PATH`. It replays them through `ec hook handle` bound to THIS
-checkout (`uv run --project`, so a stale globally installed `ec` cannot lend
-false confidence). Against a throwaway `ec init`-ed repo, it then asserts the
+checkout (`uv run --project`), and it stops when the `entirecontext` package
+does not come from this checkout, so a stale globally installed `ec` cannot
+lend false confidence. Against a throwaway `ec init`-ed repo, it then asserts the
 whole contract: turn messages and statuses, each turn's `tools_used` and
 `files_modified`, the exact hook sequence, and the `tool_input`/`is_error` of
 individual `PostToolUse` payloads. Scenarios cover a plain turn, a genuine
 repeated prompt, the retry re-fire collapse, an edit that arrives after
-`turn_end`, a background wake, a follow-up prompt, a late `agent_end`, and a
+`turn_end`, a background wake, a follow-up prompt, `write` path resolution
+(including URL targets, which carry no path), a late `agent_end`, and a
 revived subagent.
 
 ```bash
@@ -174,8 +176,9 @@ npm ci
 ./verify.sh   # prints PASS[<scenario>] per scenario, then ALL PASS
 ```
 
-`tests/test_omp_bridge.py` runs the same script in Continuous Integration (CI)
-and skips when `bun` or `uv` is absent.
+`tests/test_omp_bridge.py` runs the same script where `bun`, `uv` and `jq` are
+installed, and skips otherwise. The CI workflow does not install `bun`, so CI
+skips it; run it locally before a change to the bridge.
 
 Gitignore hygiene:
 
