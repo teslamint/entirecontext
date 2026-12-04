@@ -7,9 +7,9 @@
   "output": "",
   "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "plan": "docs/plans/2026-12-04-001-fix-sessionend-real-edits-plan.md",
-  "plan_sha256": "ec989b7f47ccd57d10cc3a8076eb28b1f88f7b146026295920bf6986276d8f9d",
-  "record_sha256": "f0672a30986976ca032cbeab71a80f1a1f282184913d8ccc2697162dd5eec6ed",
-  "recorded_at": "2026-12-04T04:38:14.679100+00:00",
+  "plan_sha256": "c92df94e32508a1a8789cbd860e8507f1b35af0705e50314d5327c0082bf2979",
+  "record_sha256": "68cd0adb898206571f11d4880d3c9ef5266bf9cdc34ff7eeae27b0ea14546f86",
+  "recorded_at": "2026-12-04T05:01:04.181294+00:00",
   "schema": "plan-check/v1",
   "spec": "docs/specs/2026-12-04-sessionend-real-edits-design.md",
   "spec_sha256": "4c6d6beb135b58d7b50675a8747920d09b41861a08b412889f8f699752438804"
