@@ -15,6 +15,7 @@ from entirecontext.core.decisions import create_decision, link_decision_to_file
 from entirecontext.core.session import create_session
 from entirecontext.core.telemetry import record_retrieval_event, record_retrieval_selection
 from entirecontext.core.turn import create_turn
+from entirecontext.db.schema import SCHEMA_VERSION
 
 
 def _write_config(repo: Path, body: str) -> None:
@@ -578,7 +579,7 @@ def test_verifier_is_read_only(ec_repo, ec_db, tmp_path, monkeypatch):
     assert "Stable gate passed: False" in result.output
     assert [p.name for p in evidence.parent.iterdir()] == ["gate.json"]
     assert json.loads(evidence.read_text(encoding="utf-8"))["passed"] is False
-    assert ec_db.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 23
+    assert ec_db.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == SCHEMA_VERSION
 
 
 def test_verifier_reads_one_snapshot(ec_repo, ec_db, monkeypatch):
