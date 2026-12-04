@@ -373,7 +373,10 @@ def on_tool_use(data: dict[str, Any]) -> None:
         turn_id = row["id"]
         tools = json.loads(row["tools_used"]) if row["tools_used"] else []
         files = json.loads(row["files_touched"]) if row["files_touched"] else []
-        modified = json.loads(row["files_modified"]) if row["files_modified"] else []
+        # NULL marks a turn this hook did not open (pre-v24, or another writer);
+        # it keeps the legacy inference rule, so leave it NULL.
+        modified_raw = row["files_modified"]
+        modified = json.loads(modified_raw) if modified_raw else []
         if not isinstance(modified, list):
             modified = []
 
@@ -390,18 +393,25 @@ def on_tool_use(data: dict[str, Any]) -> None:
 
         input_paths: list[str] = []
         if isinstance(tool_input, dict):
-            candidates = [tool_input.get(key) for key in _TRACKED_INPUT_KEYS]
             edits = tool_input.get("edits")
-            if isinstance(edits, list):
-                candidates.extend(e.get("file_path") for e in edits if isinstance(e, dict))
-            for fpath in candidates:
+            edit_paths = [e.get("file_path") for e in edits if isinstance(e, dict)] if isinstance(edits, list) else []
+            for key in _TRACKED_INPUT_KEYS:
+                fpath = tool_input.get(key)
                 if not isinstance(fpath, str) or not fpath or should_skip_file(fpath, config):
                     continue
-                if fpath not in files:
+                # files_touched keeps its pre-v24 key set: file_path and path only.
+                if key != "notebook_path" and fpath not in files:
                     files.append(fpath)
                 input_paths.append(fpath)
+            for fpath in edit_paths:
+                if isinstance(fpath, str) and fpath and not should_skip_file(fpath, config):
+                    input_paths.append(fpath)
 
-        if data.get("is_error") is not True and tool_name.casefold() in _MODIFIED_FILE_TOOLS:
+        if (
+            modified_raw is not None
+            and data.get("is_error") is not True
+            and tool_name.casefold() in _MODIFIED_FILE_TOOLS
+        ):
             for fpath in input_paths:
                 rel = _modified_relpath(fpath, cwd, repo_path)
                 if rel is not None and rel not in modified:
@@ -409,7 +419,7 @@ def on_tool_use(data: dict[str, Any]) -> None:
 
         conn.execute(
             "UPDATE turns SET tools_used = ?, files_touched = ?, files_modified = ? WHERE id = ?",
-            (json.dumps(tools), json.dumps(files), json.dumps(modified), turn_id),
+            (json.dumps(tools), json.dumps(files), None if modified_raw is None else json.dumps(modified), turn_id),
         )
     finally:
         conn.close()

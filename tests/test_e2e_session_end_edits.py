@@ -418,3 +418,83 @@ def test_session_end_completes_open_turns(ec_repo):
         assert after["files_touched"] == before["files_touched"]
     finally:
         conn.close()
+
+
+def test_files_touched_keeps_its_key_set(ec_repo):
+    """``files_touched`` still takes only ``file_path`` and ``path``; wider keys feed ``files_modified`` only."""
+    _prime_repo(ec_repo, {"src/a.py": "a\n", "src/b.py": "b\n", "nb/x.ipynb": "{}\n"})
+    sid = _start_session(ec_repo)
+
+    _tool(ec_repo, sid, "NotebookEdit", {"notebook_path": str(ec_repo / "nb" / "x.ipynb")})
+    _tool(
+        ec_repo,
+        sid,
+        "edit",
+        {"edits": [{"file_path": str(ec_repo / "src" / "a.py")}, {"file_path": str(ec_repo / "src" / "b.py")}]},
+    )
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert json.loads(_turn(conn, sid)["files_touched"]) == []
+        assert _files_modified(conn, sid) == ["nb/x.ipynb", "src/a.py", "src/b.py"]
+    finally:
+        conn.close()
+
+
+def test_turn_open_across_upgrade_keeps_legacy_rule(ec_repo):
+    """A turn opened before v24 (NULL ``files_modified``) stays NULL, so its earlier edits still count."""
+    _prime_repo(ec_repo, {"src/x.py": "x\n"})
+    sid = _start_session(ec_repo)
+    pointed = _decision_pointing_at(ec_repo, sid, "src/x.py")
+
+    conn = get_db(str(ec_repo))
+    try:
+        conn.execute(
+            "UPDATE turns SET files_modified = NULL, tools_used = ?, files_touched = ? WHERE session_id = ?",
+            (json.dumps(["Edit"]), json.dumps(["src/x.py"]), sid),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    _tool(ec_repo, sid, "Read", {"file_path": str(ec_repo / "src" / "x.py")})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _turn(conn, sid)["files_modified"] is None
+    finally:
+        conn.close()
+
+    on_session_end({"session_id": sid, "cwd": str(ec_repo)})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _outcome_rows(conn, pointed["decision_id"]) == [("accepted", "session_end")]
+    finally:
+        conn.close()
+
+
+def test_sibling_worktree_edit_matches_decision_file(ec_repo, tmp_path):
+    """S3: a linked worktree outside the project directory still maps to the repo-relative path."""
+    _prime_repo(ec_repo, {"src/x.py": "x\n"})
+    sibling = tmp_path / "sibling-wt"
+    _git(ec_repo, "worktree", "add", "-b", "sib", str(sibling))
+
+    sid = _start_session(ec_repo)
+    pointed = _decision_pointing_at(ec_repo, sid, "src/x.py")
+
+    _tool(ec_repo, sid, "edit", {"path": str(sibling / "src" / "x.py")})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _files_modified(conn, sid) == ["src/x.py"]
+    finally:
+        conn.close()
+
+    on_session_end({"session_id": sid, "cwd": str(ec_repo)})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _outcome_rows(conn, pointed["decision_id"]) == [("accepted", "session_end")]
+    finally:
+        conn.close()
