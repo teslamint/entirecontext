@@ -6,21 +6,39 @@
  *
  * Event mapping (right column = key read by src/entirecontext/hooks/*):
  *   session_start      -> SessionStart      session_id, cwd, source
- *   before_agent_start -> UserPromptSubmit  session_id, cwd, prompt
- *   tool_result        -> PostToolUse       session_id, cwd, tool_name, tool_input
- *   turn_end           -> Stop              session_id, cwd
- *   session_shutdown   -> SessionEnd        session_id, cwd
+ *   before_agent_start -> Stop + UserPromptSubmit
+ *                        A new prompt first completes the turn still open
+ *                        (Stop), then submits itself (UserPromptSubmit).
+ *                        A duplicate re-fire or a revive sends nothing.
+ *   tool_result        -> PostToolUse       session_id, cwd, tool_name,
+ *                                           tool_input, is_error
+ *   turn_end           -> (nothing)         only releases the duplicate guard
+ *   session_shutdown   -> SessionEnd        session_id, cwd; completes the
+ *                                           last turn on EC's side.
  *
  * `tool_result` (not `tool_call`) maps to PostToolUse: `tool_call` is
  * pre-execution and carries no result; `tool_result` is the documented
- * post-execution event with `toolName`/`input`.
+ * post-execution event with `toolName`/`input`/`details`/`isError`. `details`
+ * carries the paths omp ACTUALLY touched (an edit's effective destination, a
+ * write's resolved target), which beats `input`'s tentative arguments.
+ *
+ * Turn completion is per PROMPT, not per model call. A turn opens with its
+ * UserPromptSubmit and stays 'in_progress' until the NEXT prompt's Stop, or
+ * SessionEnd when the session ends quietly. Completing on `turn_end` broke
+ * asynchronous wakes: a model call that pauses for background work ends the
+ * omp turn, and every tool result after the pause missed its turn. Counting
+ * agent runs instead is unreliable, because omp sends `agent_end`
+ * fire-and-forget and gives it no run identity, so a late `agent_end` looks
+ * the same as a follow-up. Opening a turn here and closing it at the next
+ * prompt needs neither signal; see docs/deviation/
+ * 2026-12-04-sessionend-real-edits-turn-completion.md.
  *
  * Per-session ordering: EC's turn state machine requires PostToolUse to land
- * before the Stop that completes the turn (turn_capture.py on_tool_use only
- * updates an 'in_progress' turn; on_stop flips it to 'completed'). Every hook
- * call for a session is therefore chained through one FIFO queue instead of
- * fired independently, so a fast Stop can never race ahead of a slower
- * PostToolUse for the same turn.
+ * on the open turn before the Stop that completes it (turn_capture.py
+ * on_tool_use only updates an 'in_progress' turn; on_stop flips it to
+ * 'completed'). Every hook call for a session is therefore chained through
+ * one FIFO queue instead of fired independently, and the Stop issued for a
+ * new prompt is awaited before that prompt's UserPromptSubmit.
  *
  * Context EC surfaces on stdout is fed back into the session as a `custom`
  * message: SessionStart prints plain text; UserPromptSubmit prints a
@@ -33,6 +51,8 @@
 
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
+import { homedir } from "node:os";
+import { isAbsolute, resolve } from "node:path";
 import { cwd as processCwd } from "node:process";
 
 const EC_COMMAND = "ec";
@@ -106,6 +126,66 @@ function pick(event: unknown, ...keys: string[]): unknown {
     if (key in obj) return obj[key];
   }
   return undefined;
+}
+
+/** Expand a leading `~` and resolve a relative path against the session cwd. */
+function expandTarget(target: string, cwd: string): string {
+  const expanded =
+    target === "~"
+      ? homedir()
+      : target.startsWith("~/")
+        ? `${homedir()}${target.slice(1)}`
+        : target;
+  return isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
+}
+
+/**
+ * The PostToolUse `tool_input` for one result. For `edit` and `write`,
+ * `details` knows what omp actually wrote, unlike the tentative `input`;
+ * everything else forwards `input` untouched.
+ */
+function toolInputOf(toolName: string, event: unknown, cwd: string): Record<string, unknown> {
+  const input = asRecord(pick(event, "input", "tool_input"));
+  const details = asRecord(pick(event, "details"));
+  const lowered = toolName.toLowerCase();
+
+  if (lowered === "edit") {
+    const {
+      path: _pendingPath,
+      file_path: _pendingFilePath,
+      edits: _pendingEdits,
+      ...rest
+    } = input;
+    const path = pick(details, "path");
+    if (typeof path === "string" && path) return { ...rest, path };
+    const perFileResults = pick(details, "perFileResults");
+    if (Array.isArray(perFileResults) && perFileResults.length > 0) {
+      const edits: Array<{ file_path: string }> = [];
+      for (const result of perFileResults) {
+        const filePath = pick(result, "path");
+        if (typeof filePath === "string" && filePath) edits.push({ file_path: filePath });
+      }
+      return { ...rest, edits };
+    }
+    return input;
+  }
+
+  if (lowered === "write") {
+    const { path: _unnormalised, ...rest } = input;
+    const resolvedPath = pick(details, "resolvedPath");
+    const candidate =
+      typeof resolvedPath === "string" && resolvedPath
+        ? resolvedPath
+        : typeof input.path === "string" && input.path
+          ? expandTarget(input.path, cwd)
+          : "";
+    // URLs are not files: EC would skip them anyway, and carrying one invites
+    // treating a remote identifier as a repository-relative path.
+    if (!candidate || candidate.includes("://")) return rest;
+    return { ...rest, path: candidate };
+  }
+
+  return input;
 }
 
 /**
@@ -186,6 +266,12 @@ function runEcHook(
 /** Per-session FIFO so PostToolUse always reaches `ec` before the Stop that completes the turn. */
 const sessionQueues = new Map<string, Promise<string>>();
 
+/**
+ * Sessions with a turn EC considers 'in_progress': one entered by a prompt
+ * whose Stop has not been sent yet. Cleared when SessionEnd drains it.
+ */
+const openTurns = new Set<string>();
+
 /** Chain one hook call onto its session's queue and return its surfaced stdout. */
 function queueHook(
   pi: ExtensionHost,
@@ -257,6 +343,10 @@ export default function entirecontext(pi: ExtensionHost): void {
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
+    // omp asks extensions to stay quiet for a revived subagent: there is no
+    // new prompt, and submitting an empty one would strand an empty turn.
+    if (pick(event, "reason") === "revive") return;
+
     const sessionId = sessionIdOf(pi, ctx);
     const promptValue = pick(event, "prompt");
     const prompt = typeof promptValue === "string" ? promptValue : "";
@@ -264,9 +354,21 @@ export default function entirecontext(pi: ExtensionHost): void {
     if (lastPromptBySession.get(sessionId) === prompt) return;
     lastPromptBySession.set(sessionId, prompt);
 
+    const cwd = cwdOf(ctx);
+    // Complete the previous prompt's turn before this one opens, and wait:
+    // the queue must drain first so its PostToolUse calls land on it.
+    if (openTurns.has(sessionId)) {
+      await queueHook(pi, sessionId, "Stop", {
+        session_id: sessionId,
+        cwd,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    openTurns.add(sessionId);
+
     const raw = await queueHook(pi, sessionId, "UserPromptSubmit", {
       session_id: sessionId,
-      cwd: cwdOf(ctx),
+      cwd,
       prompt,
       timestamp: new Date().toISOString(),
     });
@@ -280,11 +382,16 @@ export default function entirecontext(pi: ExtensionHost): void {
   pi.on("tool_result", (event, ctx) => {
     const sessionId = sessionIdOf(pi, ctx);
     const toolNameValue = pick(event, "toolName", "tool_name");
+    const toolName = typeof toolNameValue === "string" ? toolNameValue : "";
+    const cwd = cwdOf(ctx);
     emitQueuedHook(pi, sessionId, "PostToolUse", {
       session_id: sessionId,
-      cwd: cwdOf(ctx),
-      tool_name: typeof toolNameValue === "string" ? toolNameValue : "",
-      tool_input: asRecord(pick(event, "input", "tool_input")),
+      cwd,
+      tool_name: toolName,
+      tool_input: toolInputOf(toolName, event, cwd),
+      // EC records files only for a successful write family call; a failed
+      // edit changed nothing, however convincingly its input names a path.
+      is_error: pick(event, "isError", "is_error") === true,
       timestamp: new Date().toISOString(),
     });
   });
@@ -293,12 +400,12 @@ export default function entirecontext(pi: ExtensionHost): void {
     const sessionId = sessionIdOf(pi, ctx);
     // The retry window closes once the turn has run: a byte-identical prompt
     // sent after this point ("continue", "yes") is a genuine new turn.
+    //
+    // Nothing is sent here. `turn_end` also fires when a model call merely
+    // PAUSES for background work, so completing the EC turn here would drop
+    // every tool result that arrives after the wake. The turn stays open and
+    // the next prompt's Stop completes it.
     lastPromptBySession.delete(sessionId);
-    emitQueuedHook(pi, sessionId, "Stop", {
-      session_id: sessionId,
-      cwd: cwdOf(ctx),
-      timestamp: new Date().toISOString(),
-    });
   });
 
   pi.on("session_shutdown", async (_event, ctx) => {
@@ -306,7 +413,8 @@ export default function entirecontext(pi: ExtensionHost): void {
     // Awaited (not fire-and-forget): SessionEnd triggers summaries and
     // auto-sync/distill, and is the hook most likely to be cut off by process
     // exit if left unawaited. Draining the queue first also ensures any
-    // trailing PostToolUse/Stop from this turn are sent before SessionEnd.
+    // trailing PostToolUse from this turn is sent before SessionEnd, and lets
+    // EC complete the still-open turn on its own side.
     await queueHook(pi, sessionId, "SessionEnd", {
       session_id: sessionId,
       cwd: cwdOf(ctx),
@@ -314,5 +422,6 @@ export default function entirecontext(pi: ExtensionHost): void {
     });
     sessionQueues.delete(sessionId);
     lastPromptBySession.delete(sessionId);
+    openTurns.delete(sessionId);
   });
 }
