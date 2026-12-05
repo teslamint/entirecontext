@@ -40,7 +40,7 @@ PR #326 records `turns.files_modified` from the path that an edit tool names. Th
 
 ## Solution
 
-`_modified_paths` in `src/entirecontext/hooks/turn_capture.py` returns one `(absolute, repo_relative)` pair for each file that the edit changed. The caller checks every form of every pair. If any form matches, the edit records no path at all, not even the allowed link's name. The caller removes duplicate names only after the check (`5357414`).
+`_modified_paths` in `src/entirecontext/hooks/turn_capture.py` returns one `(absolute, repo_relative)` pair for each file that the edit changed. The caller checks every form of every pair. If any form matches, that input path adds no entry to `files_modified`, not even the allowed link's name. Other paths of the same tool call are still recorded. `files_touched` is checked on the raw input only, so it can still hold the allowed link's name. The caller removes duplicate names only after the check (`5357414`).
 
 ```python
 paths = _modified_paths(fpath, cwd, repo_path)
