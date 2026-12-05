@@ -110,4 +110,4 @@ None. The previous item stays tracked by its open `ROADMAP.md` v1.0 row (T7); th
 
 ## Compounding
 
-- compound invocation: not attempted — the path-filter lesson is already in agent memory from the merge session
+- compound invocation: `Documentation complete — docs/solutions/security-issues/filter-every-derived-path-form.md`
