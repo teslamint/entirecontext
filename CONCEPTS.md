@@ -16,6 +16,10 @@
 
 **Legacy worktree DB** — A `<worktree>/.entirecontext/db/local.db` file from before v21. An earlier version made it when each worktree was a separate project. EntireContext finds it and shows it read-only. EntireContext does not write, merge, copy or symlink it.
 
+## Capture exclusions
+
+**Derived path form** — A string that the capture hooks make from the path a tool names: the directory resolved through symlinks, a symlink's target, or the path relative to the checkout that holds it. Each form that the hooks store or compare must pass the capture exclusions, because a pattern matches only the string form it is written for. *Avoid: alias path.*
+
 ## Cross-repo queries
 
 **Repo warning** — A per-repo failure that the query records and returns with the results instead of aborting the whole query. One unreachable or corrupt repository degrades the answer instead of causing the query to fail.
