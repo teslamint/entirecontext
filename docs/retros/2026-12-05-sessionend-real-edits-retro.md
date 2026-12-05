@@ -103,7 +103,7 @@ Facilitator: `codex exec -s read-only`, given artifacts only (spec, plan, run le
 
 | Item | Type | Priority | Tracked at |
 |---|---|---|---|
-| Capture exclusions do not cover a symlink's name in `files_touched` | edge-case | P3 | `ROADMAP.md` Hardening Backlog row "Apply derived-path exclusions to `files_touched`" |
+| Capture exclusions do not cover a symlink's name in `files_touched` | edge-case | P3 | `ROADMAP.md` v1.0 row "Apply derived-path exclusions to `files_touched`" |
 
 The previous item stays tracked by its open `ROADMAP.md` v1.0 row (T7); the counter drift is a plugin issue (T9). The row above came from CodeRabbit's review of this retro PR, after the interview ended.
 
