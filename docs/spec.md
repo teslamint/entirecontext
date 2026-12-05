@@ -69,7 +69,7 @@ Storage
 
 ## 3. Data Model
 
-Schema version: **23**.
+Schema version: **24**.
 Minimum SQLite version: **3.38.0+**.
 
 Reference:
@@ -93,6 +93,8 @@ Reference:
 `context_applications.provenance` and `decision_outcomes.provenance` (schema v23) record which path wrote the row: `manual`, `session_end`, `backfill`, or `system`. Public CLI and MCP writes always store `manual`, whatever the note says. SessionEnd inference stores `session_end`. `ec session backfill-applied` stores `backfill`. The `replaced` outcome that `ec decision supersede` writes stores `system`. Rows recorded before v23 are `manual`.
 
 `verdict_samples` stores each blinded sample that `ec checkpoint verdict-sample` draws. `verdict_adjudications` stores at most one independent verdict per rule-based assessment (schema v23). See ADR 0026.
+
+`turns.files_modified` (schema v24) is a JSON array of the repository-relative paths that a successful file-changing tool call modified in the turn. The `PostToolUse` hook fills it: the tool name, compared without case, must be `edit`, `write`, `notebookedit` or `multiedit`, and the payload must not set `is_error` to `true`. Each path is stored relative to the nearest Git checkout that contains it, only when that checkout belongs to the session's project. The directory part is resolved as the filesystem resolves it (symlinked directories and `..`), and an edit through a file symlink records both the symlink's path and its target's path: the edit changes the target, which Git reports, and a decision may name either. The target must also lie in a checkout of the same project, and when any form of an edited path (absolute or repository-relative, symlink or target) matches a capture `file_patterns` exclusion, the edit records no path. A turn that the `UserPromptSubmit` hook opens starts with `[]`. NULL marks a turn this hook did not open: every turn recorded before schema v24, and turns written by `create_turn`, Codex ingest and Aline import. The `PostToolUse` hook leaves NULL unchanged. `files_touched` still takes only the `file_path` and `path` keys; empty and non-string values are not stored. SessionEnd inference reads `files_modified` when it is not NULL; a NULL turn keeps the former rule, which inspects `files_touched` when `tools_used` contains `Edit`, `Write`, `NotebookEdit` or `MultiEdit` compared with case. See ADR 0027.
 
 ### 3.2 Search indexes `[Implemented]`
 
@@ -204,6 +206,10 @@ env_vars = ["EC_BACKEND_CALL"]
 ```
 
 Without that line, an EC MCP tool that a Codex backend call uses records its rows against the user's open session. `ec doctor` warns when an `entirecontext` entry exists in `~/.codex/config.toml` without `EC_BACKEND_CALL` in `env_vars`.
+
+The `PostToolUse` payload accepts an optional Boolean `is_error`. An absent key means success; Claude Code does not send it, and the omp bridge sends the tool result's error flag. A successful `edit`, `write`, `notebookedit` or `multiedit` call adds its input paths to the turn's `files_modified` (§3.1).
+
+`SessionEnd` sets the session's `ended_at` and then sets `turn_status = 'completed'` on every turn of that session that is still `in_progress`. It changes no other turn column, so an interrupted turn keeps its recorded tools and files.
 
 Exit codes:
 
@@ -384,7 +390,7 @@ Source:
 
 **Layer 1: Capture-time exclusion** (`capture.exclusions`)
 - `content_patterns`: regex list — skip an entire turn if the user message matches
-- `file_patterns`: glob list — exclude file paths from `files_touched` tracking
+- `file_patterns`: glob list — exclude file paths from `files_touched` tracking; an edit that matches records no `files_modified` path. Patterns match with `fnmatch`, where `*` also matches `/`. Write an absolute pattern with the resolved path (for example `/private/var/...` on macOS, not `/var/...`), because symlink targets are checked only in resolved form
 - `tool_names`: exact match list — skip tool usage recording
 - `redact_patterns`: regex list — replace matches with `[FILTERED]` before DB storage
 - The `enabled` flag gates all exclusion behavior

@@ -262,6 +262,13 @@ def on_session_end(data: dict[str, Any]) -> None:
             "UPDATE sessions SET ended_at = ?, updated_at = ? WHERE id = ?",
             (now, now, session_id),
         )
+        # Complete whichever turns the session's Stop never closed (an omp
+        # session's last turn, or a Claude Code turn interrupted before Stop).
+        # Tools and files stay as recorded; inference does not filter on status.
+        conn.execute(
+            "UPDATE turns SET turn_status = 'completed' WHERE session_id = ? AND turn_status = 'in_progress'",
+            (session_id,),
+        )
         workspace_root = _session_workspace_root(conn, session_id, roots.workspace_root, repo_path)
 
         _populate_session_summary(conn, session_id)

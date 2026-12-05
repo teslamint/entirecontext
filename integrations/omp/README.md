@@ -17,13 +17,22 @@ omp does not use the Claude Code hook protocol. It exposes its own
 
 ## Event mapping
 
-| omp event | EC hook | Payload keys | Source |
+| omp event | EC hook | Payload keys | EC handler |
 |---|---|---|---|
-| `session_start` | `SessionStart` | `session_id`, `cwd`, `source` | `src/entirecontext/hooks/session_lifecycle.py:75-77` |
-| `before_agent_start` | `UserPromptSubmit` | `session_id`, `cwd`, `prompt` | `src/entirecontext/hooks/turn_capture.py:140-142` |
-| `tool_result` | `PostToolUse` | `session_id`, `cwd`, `tool_name`, `tool_input` | `src/entirecontext/hooks/turn_capture.py:297-300` |
-| `turn_end` | `Stop` | `session_id`, `cwd` | `src/entirecontext/hooks/turn_capture.py:214-216` |
-| `session_shutdown` | `SessionEnd` | `session_id`, `cwd` | `src/entirecontext/hooks/session_lifecycle.py:238-239` |
+| `session_start` | `SessionStart` | `session_id`, `cwd`, `source` | `session_lifecycle.on_session_start` |
+| `before_agent_start` | `Stop` for the turn still open, then `UserPromptSubmit` | `session_id`, `cwd`; `session_id`, `cwd`, `prompt` | `turn_capture.on_stop`, `turn_capture.on_user_prompt` |
+| `tool_result` | `PostToolUse` | `session_id`, `cwd`, `tool_name`, `tool_input`, `is_error` | `turn_capture.on_tool_use` |
+| `turn_end` | none | — | — |
+| `session_shutdown` | `SessionEnd` | `session_id`, `cwd` | `session_lifecycle.on_session_end` |
+
+`agent_start` and `agent_end` are deliberately unanswered: omp emits
+`agent_end` without waiting for extensions, and the event carries no run
+identity, so reacting to it misfiles follow-up prompts. See
+`docs/deviations/2026-12-04-sessionend-real-edits-turn-completion.md`.
+
+A `before_agent_start` whose `reason` is `"revive"` announces a revived
+subagent and carries an empty prompt. The bridge sends no hook for it. Sending
+`UserPromptSubmit` with an empty prompt would open a stranded turn.
 
 Check these two mapping details:
 
@@ -35,15 +44,49 @@ Check these two mapping details:
   `user_message` rows. The handler reads `cwd` from `ctx.cwd`, the documented
   session cwd, not `process.cwd()`.
 
-### Ordering
+### Turn lifetime and ordering
 
-EC's turn state machine requires `PostToolUse` before `Stop` completes a turn.
-`on_tool_use` only updates an `in_progress` turn. `on_stop` changes the turn
-state to `completed`.
-omp fires `tool_result` and `turn_end` independently, with no ordering
-guarantee between concurrent hook spawns. The bridge chains every hook call
-for a session through one first-in, first-out (FIFO) queue (`sessionQueues` in
-`extension/index.ts`) instead of spawning them independently.
+A turn lasts for one PROMPT, not one model call. `before_agent_start` submits
+the prompt (`UserPromptSubmit`), and the next prompt's `Stop` completes it.
+`turn_end` fires per model call, including when a call merely pauses for
+background work, so it must not complete the turn: tools that report after the
+pause would miss an `in_progress` row. The bridge instead keeps an `openTurn`
+flag per session. `before_agent_start` consults it, queues `Stop`, and queues the new
+prompt's `UserPromptSubmit` right behind it. `SessionEnd` completes the last turn of a
+session that ends without another prompt.
+
+EC's turn state machine requires `PostToolUse` to arrive before the `Stop`
+that completes the turn: `on_tool_use` only updates an `in_progress` turn, and
+`on_stop` flips the turn to `completed`. Every hook call for a session is
+chained through one first-in, first-out (FIFO) queue (`sessionQueues` in
+`extension/index.ts`), so the `Stop` issued for a new prompt runs after every
+pending `PostToolUse` and finishes before that prompt's `UserPromptSubmit`
+starts.
+
+Waiting for that extra hook adds latency to every prompt after the first. A
+measurement in a small repository put the extra `ec hook handle` at about
+0.2 seconds. This trade buys correct attribution of late and asynchronous tool
+results; the previous per-model-call completion traded correctness for it.
+
+### Tool results
+
+`tool_result` forwards `input` untouched for ordinary tools. The write family
+carries provisional arguments, so the bridge prefers the paths omp actually
+used:
+
+- `edit` with `details.path`: `tool_input.path` becomes that path, and stale
+  `path`, `file_path` and `edits` keys from `input` are dropped.
+- `edit` with `details.perFileResults`: `tool_input.edits` lists one
+  `{"file_path": ...}` per successful result. A section omp marks
+  `isError: true` changed nothing and is left out.
+- Otherwise `edit` keeps omp's normalized `input`.
+- `write`: `tool_input.path` becomes `details.resolvedPath`, or else
+  `input.path` with a leading `~` expanded and the path resolved against the
+  session `cwd`. A value containing `://` is omitted rather than presented as
+  a file path.
+
+`is_error` mirrors `event.isError`, defaulting to `false`. EC records modified
+files only when the call did not fail.
 
 ### Duplicate submissions
 
@@ -117,13 +160,27 @@ bun -e 'const m = await import("./extension/index.ts"); console.log(typeof m.def
 
 The end-to-end check drives the real extension with a synthetic `pi` host.
 It captures the JSON payloads that the extension sends through a fake `ec`
-shim on `PATH`. It replays them through the real `ec hook handle` in a
-throwaway `ec init`-ed repo. The check verifies the resulting turn's
-`user_message` and `tools_used`.
+shim on `PATH`. It replays them through `ec hook handle` bound to THIS
+checkout (`uv run --project`), and it stops when the `entirecontext` package
+does not come from this checkout, so a stale globally installed `ec` cannot
+lend false confidence. Against a throwaway `ec init`-ed repo, it then asserts the
+whole contract: turn messages and statuses, each turn's `tools_used` and
+`files_modified`, the exact hook sequence, and the `tool_input`/`is_error` of
+individual `PostToolUse` payloads. Scenarios cover a plain turn, a genuine
+repeated prompt, the retry re-fire collapse, an edit that arrives after
+`turn_end`, a background wake, a follow-up prompt, `write` path resolution
+(including URL targets, which carry no path), a late `agent_end`, and a
+revived subagent.
 
 ```bash
+cd integrations/omp
+npm ci
 ./verify.sh   # prints PASS[<scenario>] per scenario, then ALL PASS
 ```
+
+`tests/test_omp_bridge.py` runs the same script where `bun`, `uv` and `jq` are
+installed, and skips otherwise. The CI workflow does not install `bun`, so CI
+skips it; run it locally before a change to the bridge.
 
 Gitignore hygiene:
 

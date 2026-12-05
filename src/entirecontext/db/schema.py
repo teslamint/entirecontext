@@ -1,6 +1,6 @@
 """Database schema definitions for EntireContext."""
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 # Minimum SQLite version required (for JSON functions)
 MIN_SQLITE_VERSION = "3.38.0"
@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS turns (
     git_commit_hash TEXT,
     files_touched TEXT,
     tools_used TEXT,
+    files_modified TEXT,
     content_hash TEXT NOT NULL,
     timestamp TEXT NOT NULL,
     consolidated_at TEXT,

@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ec maturity verify-stable --since ISO --evidence-out PATH` checks the stable-status gate from database rows: maturity 75, `applied_context_rate` 10%, `lesson_reuse_rate` 20%, 30 independent verdict adjudications, and 5 real sessions that complete the loop with automatic rows. It writes `stable-gate/v1` JSON and exits 1 while any threshold fails.
 - `ec checkpoint verdict-sample` and `ec checkpoint verdict-adjudicate` record blinded, independent verdicts for rule-based assessments. `ec checkpoint assess-accuracy` reports their count and agreement.
 
+### Fixed
+
+- SessionEnd inference now sees omp edits and counts only the files a turn changed. Before, omp edits were never recorded, so omp sessions wrote no `session_end` application or outcome. Schema v24 adds `turns.files_modified`, filled by successful edit and write tools (any letter case) with repo-relative paths, so a file the agent only read no longer counts as modified, and an edit in a linked worktree matches the decision's file. Turns recorded before v24 keep the old rule. See ADR 0027.
+- An omp turn now completes at the next prompt, not at the end of each model call, and SessionEnd completes the last one. A background wake or a tool result that arrives after `turn_end` therefore keeps its turn instead of vanishing, an edit or write reports the path it really wrote (`details.path`, `perFileResults` or `resolvedPath`; a URL target carries no path) and whether it failed, and a revived subagent announcement sends no hook. See `docs/deviations/2026-12-04-sessionend-real-edits-turn-completion.md`. A follow-up prompt sent while an earlier prompt waits on a background job takes that job's later edits onto its own turn; they still count for the session.
+- Counts that read `turns.files_touched` (dashboard, activation, knowledge graph) rise for omp sessions from this release, because omp edit and write paths now reach the column. Compare across this release with care. More omp sessions also pass the decision-extraction gate, which needs turns with `files_touched`, so with `auto_extract` on more extraction model calls run.
+
 ## [0.20.0] - 2026-12-03
 
 Archaeology yield no longer depends on the run date, dropped extraction drafts are recorded, and a contract test keeps the project manual's schema version current. Dogfooding maturity at release: 76/100 (`applied_context_rate` 4.0%, `lesson_reuse_rate` 22%).

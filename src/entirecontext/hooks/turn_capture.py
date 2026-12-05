@@ -14,6 +14,62 @@ from .session_lifecycle import _find_git_root, _workspace_kwargs
 
 _GIT_ROOT_UNSET = object()  # sentinel: caller did not pre-resolve the git root
 
+# Compared case-insensitively: omp reports ``edit`` and ``write``, Claude Code
+# reports ``Edit`` and ``Write``.
+_MODIFIED_FILE_TOOLS = frozenset({"edit", "write", "notebookedit", "multiedit"})
+_TRACKED_INPUT_KEYS = ("file_path", "path", "notebook_path")
+
+
+def _project_checkout(resolved: str, project_root: str) -> str | None:
+    """Return the root of the nearest checkout holding ``resolved``, when it belongs to ``project_root``."""
+    container = os.path.dirname(resolved)
+    while not os.path.exists(os.path.join(container, ".git")):
+        parent = os.path.dirname(container)
+        if parent == container:
+            return None
+        container = parent
+    roots = roots_for_workspace(container)
+    if os.path.realpath(roots.project_root) != os.path.realpath(project_root):
+        return None
+    return os.path.realpath(roots.workspace_root)
+
+
+def _modified_paths(path: str, cwd: str, project_root: str) -> list[tuple[str, str]]:
+    """Return ``(absolute, repo_relative)`` for each file an edit of ``path`` changed in ``project_root``.
+
+    ``path`` may be relative (joined to ``cwd``) or absolute. Its directory is
+    resolved like the filesystem does (symlinked directories and ``..`` alike, so
+    ``/var`` and ``/private/var`` agree). The nearest ancestor holding a ``.git``
+    entry decides the checkout, so an edit inside a nested worktree relativizes
+    to the worktree root and the same file yields one repo-relative path in every
+    checkout. An edit through a file symlink changes the symlink's target, which
+    is the path Git reports; a decision may name either, so both are returned.
+    The target must lie in a checkout of the same project. A path outside any
+    checkout, or inside another project, returns ``[]``.
+    """
+    raw = path if os.path.isabs(path) else os.path.join(cwd or "", path)
+    candidate = os.path.join(os.path.realpath(os.path.dirname(raw)), os.path.basename(raw))
+
+    workspace = _project_checkout(candidate, project_root)
+    if workspace is None:
+        return []
+    pairs = [(candidate, workspace)]
+    target = os.path.realpath(candidate)
+    if target != candidate:
+        target_workspace = _project_checkout(target, project_root)
+        if target_workspace is None:
+            return []
+        pairs.append((target, target_workspace))
+    out: list[tuple[str, str]] = []
+    for resolved, root in pairs:
+        try:
+            rel = os.path.relpath(resolved, root).replace(os.sep, "/")
+        except ValueError:
+            return []
+        # Keep every pair: two checkouts can share a relative name, and each absolute form needs the exclusion check.
+        out.append((resolved, rel))
+    return out
+
 
 def _resolve_roots(cwd: str) -> RepoRoots | None:
     workspace_root = _find_git_root(cwd)
@@ -198,8 +254,8 @@ def on_user_prompt(data: dict[str, Any], *, _resolved_repo_path: object = _GIT_R
         with transaction(conn):
             conn.execute(
                 """INSERT INTO turns
-                (id, session_id, turn_number, user_message, content_hash, timestamp, turn_status)
-                VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (id, session_id, turn_number, user_message, content_hash, timestamp, turn_status, files_modified)
+                VALUES (?, ?, ?, ?, ?, ?, ?, '[]')""",
                 (turn_id, session_id, turn_number, prompt, _content_hash(prompt, ""), now, "in_progress"),
             )
             conn.execute(
@@ -328,7 +384,8 @@ def on_tool_use(data: dict[str, Any]) -> None:
     conn = get_db(repo_path)
     try:
         row = conn.execute(
-            "SELECT id, tools_used, files_touched FROM turns WHERE session_id = ? AND turn_status = 'in_progress' ORDER BY turn_number DESC LIMIT 1",
+            "SELECT id, tools_used, files_touched, files_modified FROM turns"
+            " WHERE session_id = ? AND turn_status = 'in_progress' ORDER BY turn_number DESC LIMIT 1",
             (session_id,),
         ).fetchone()
 
@@ -338,6 +395,12 @@ def on_tool_use(data: dict[str, Any]) -> None:
         turn_id = row["id"]
         tools = json.loads(row["tools_used"]) if row["tools_used"] else []
         files = json.loads(row["files_touched"]) if row["files_touched"] else []
+        # NULL marks a turn this hook did not open (pre-v24, or another writer);
+        # it keeps the legacy inference rule, so leave it NULL.
+        modified_raw = row["files_modified"]
+        modified = json.loads(modified_raw) if modified_raw else []
+        if not isinstance(modified, list):
+            modified = []
 
         from ..core.config import load_config
         from ..core.content_filter import should_skip_file, should_skip_tool
@@ -350,18 +413,39 @@ def on_tool_use(data: dict[str, Any]) -> None:
         if tool_name not in tools:
             tools.append(tool_name)
 
+        input_paths: list[str] = []
         if isinstance(tool_input, dict):
-            for key in ("file_path", "path"):
-                if key in tool_input:
-                    fpath = tool_input[key]
-                    if should_skip_file(fpath, config):
-                        continue
-                    if fpath not in files:
-                        files.append(fpath)
+            edits = tool_input.get("edits")
+            edit_paths = [e.get("file_path") for e in edits if isinstance(e, dict)] if isinstance(edits, list) else []
+            for key in _TRACKED_INPUT_KEYS:
+                fpath = tool_input.get(key)
+                if not isinstance(fpath, str) or not fpath or should_skip_file(fpath, config):
+                    continue
+                # files_touched keeps its pre-v24 key set: file_path and path only.
+                if key != "notebook_path" and fpath not in files:
+                    files.append(fpath)
+                input_paths.append(fpath)
+            for fpath in edit_paths:
+                if isinstance(fpath, str) and fpath and not should_skip_file(fpath, config):
+                    input_paths.append(fpath)
+
+        if (
+            modified_raw is not None
+            and data.get("is_error") is not True
+            and tool_name.casefold() in _MODIFIED_FILE_TOOLS
+        ):
+            for fpath in input_paths:
+                paths = _modified_paths(fpath, cwd, repo_path)
+                # An edit that changed an excluded file records nothing, whichever form the pattern matches.
+                if any(should_skip_file(p, config) for pair in paths for p in pair):
+                    continue
+                for _, rel in paths:
+                    if rel not in modified:
+                        modified.append(rel)
 
         conn.execute(
-            "UPDATE turns SET tools_used = ?, files_touched = ? WHERE id = ?",
-            (json.dumps(tools), json.dumps(files), turn_id),
+            "UPDATE turns SET tools_used = ?, files_touched = ?, files_modified = ? WHERE id = ?",
+            (json.dumps(tools), json.dumps(files), None if modified_raw is None else json.dumps(modified), turn_id),
         )
     finally:
         conn.close()
