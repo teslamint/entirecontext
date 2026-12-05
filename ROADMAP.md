@@ -457,6 +457,8 @@ Structural debt outside the "decision memory depth" wedge. The three items previ
 
 All PR #205 carry-forwards are registered under v0.16.0 above.
 
+- [ ] **Apply derived-path exclusions to `files_touched`** — PR #326 drops an edit from `files_modified` when any derived form of its path (symlink target, resolved folder, repo-relative name) matches `capture.exclusions.file_patterns`. `files_touched` still checks only the raw input, so an allowed symlink to an excluded file keeps the link's name there, and SessionEnd decision extraction (`core/decision_extraction.py`) reads it. Decide whether to filter at capture or in extraction, and account for the other `files_touched` readers (search, activation, dashboard). Found by CodeRabbit on the PR #326 retro PR #332.
+
 - [x] **Lift the `entirecontext.mcp.*` mypy overrides** — all nine MCP modules sat under `ignore_errors = true`, hiding 127 errors across 2,261 lines. Removed in three stages: annotate `runtime.py` (127 → 106), replace the `resolve_repo` tuple-plus-error-payload shape with a raising `open_repo` (106 → 48, since 60 errors traced to the unnarrowable `Connection | None`), then annotate the remaining modules (48 → 0). `mypy src/entirecontext/` now enforces the whole package in CI. ADR 0002's override list is nine entries shorter. Surfaced by review on PR #212.
 
 - [x] **Migrate MCP server to SDK 2.0** — `FastMCP` → `MCPServer` import migration completed; pin relaxed to `mcp>=2.0.0,<3`. _(dependency, P3; carry-forward from PR #228, ADR 0017 → superseded by ADR 0018)_

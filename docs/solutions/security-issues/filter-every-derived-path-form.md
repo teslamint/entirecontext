@@ -55,7 +55,7 @@ The raw input is still checked earlier, before any resolution. Thus three forms 
 
 ## Why This Works
 
-The filter sees the same strings that the hook stores and compares. A pattern can match any of them, so its author does not need to know which form the hook uses. Dropping the whole edit also removes the link name. Otherwise a decision linked to the link still gets SessionEnd evidence from a change to an excluded file.
+The filter sees the same strings that the hook stores and compares. A pattern can match any of them, so its author does not need to know which form the hook uses. Dropping the whole edit also removes the link name from `files_modified`, so SessionEnd decision inference (`core/auto_apply.py`) gets no evidence from a change to an excluded file. `files_touched` is not covered: it still holds the allowed link's name, and SessionEnd decision extraction (`core/decision_extraction.py`) reads it. `ROADMAP.md` Hardening Backlog tracks that gap.
 
 ## Prevention
 

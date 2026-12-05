@@ -84,7 +84,7 @@ Facilitator: `codex exec -s read-only`, given artifacts only (spec, plan, run le
   **Why**: Each fix added a derived path form, and the next review found a check that did not cover it.
   **How to apply**: When a hook derives paths from input, list every form it stores or compares (raw, resolved absolute, repository-relative, link and target) and test each against every filter before review.
   **Cites**: T1, T6
-- **What happened**: The exclusion rule changed in three commits within about 30 minutes before it covered every form.
+- **What happened**: The exclusion rule changed in three commits within about 30 minutes before it covered every form that `files_modified` stores. `files_touched` still checks only the raw input, so an allowed symlink's name to an excluded file stays there, and SessionEnd decision extraction reads it (CodeRabbit on PR #332).
   **Why**: The rule was written down only in the second of the three commits.
   **How to apply**: State a filter rule in the spec sentence before the fix commit, not after a review rejects the first version.
   **Cites**: T6
@@ -101,7 +101,11 @@ Facilitator: `codex exec -s read-only`, given artifacts only (spec, plan, run le
 
 ## Carry-forward items registered
 
-None. The previous item stays tracked by its open `ROADMAP.md` v1.0 row (T7); the counter drift is a plugin issue (T9).
+| Item | Type | Priority | Tracked at |
+|---|---|---|---|
+| Capture exclusions do not cover a symlink's name in `files_touched` | edge-case | P3 | `ROADMAP.md` Hardening Backlog row "Apply derived-path exclusions to `files_touched`" |
+
+The previous item stays tracked by its open `ROADMAP.md` v1.0 row (T7); the counter drift is a plugin issue (T9). The row above came from CodeRabbit's review of this retro PR, after the interview ended.
 
 ## Lessons
 
