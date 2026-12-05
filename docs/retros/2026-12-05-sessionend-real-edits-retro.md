@@ -24,6 +24,8 @@ At merge, the run ledger still showed 2 standalone passes, 6 fix rounds, 18 fixe
 
 Probe audit (`probe-gate.py audit --all`): U1, U2 and U3 `pass`; U4 `late`, because probe P2 was recorded at 2026-12-04T08:52:02Z, late for U4 (T5).
 
+`applied_context_rate` (the Plan's drift check on the v0.13.0 target of ≥ 10%): 8 / 211 = 3.8%, measured at 2026-12-05T04:09:36Z with `get_dashboard_stats` on a copy of the project database. No `session_end` row has been written since the merge (SC4), so this change has not moved the rate yet. The earlier 8/200 = 4.0% fell because the denominator grew.
+
 ## Success criteria: measured vs declared
 
 Measured on `main` at `38cd28e` during this retro.
