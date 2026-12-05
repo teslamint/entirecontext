@@ -12,7 +12,7 @@
 | **Changed non-test lines** | 1667 (1509 added + 158 removed; `b5b3b7a..c11fe28`, without `tests/`) |
 | Commits | 27 (squash-merged as `38cd28e`) |
 | Review rounds (unit / final / standalone) | 14 (7 / 2 / 5) |
-| Fix rounds | 10 |
+| Fix rounds | 10 (6 in the ledger counter at merge + 4 later fix commits; 5 `fix:` events recorded) |
 | Internal findings (fixed / deferred) | 20 / 0 |
 | Pull request comments (fixed / deferred) | 3 / 0 |
 | Count completeness | exact |
@@ -20,7 +20,7 @@
 | Duration (first spec commit → merge) | 0.9 days (`ea14da3` 2026-12-04T03:55:26Z → 2026-12-05T01:01:37Z) |
 | Units planned / completed | 4 / 4 |
 
-At merge, the run ledger still showed 2 standalone passes, 6 fix rounds, 18 fixed findings and `merged: false`. The values above are the counts of its recorded review events and finding dispositions, corrected at the start of this retro (T4).
+At merge, the run ledger still showed 2 standalone passes, 6 fix rounds, 18 fixed findings and `merged: false`. The review rounds and fixed findings above are the counts of its recorded review events and finding dispositions, corrected at the start of this retro (T4). Fix rounds are not an event count: the ledger records 5 `fix:` events, its counter said 6, and the 4 fix commits after `110bfc6` (`c8898b1`, `d4e9404`, `5357414`, `c11fe28`) have no event. 10 adds those 4 commits to the counter; no one-to-one mapping to events exists.
 
 Probe audit (`probe-gate.py audit --all`): U1, U2 and U3 `pass`; U4 `late`, because probe P2 was recorded at 2026-12-04T08:52:02Z, late for U4 (T5).
 
