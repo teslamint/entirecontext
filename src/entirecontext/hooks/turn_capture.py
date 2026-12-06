@@ -71,6 +71,27 @@ def _modified_paths(path: str, cwd: str, project_root: str) -> list[tuple[str, s
     return out
 
 
+def _path_excluded(path: str, cwd: str, project_root: str, config: dict[str, Any]) -> bool:
+    """Return whether any form of ``path`` matches ``capture.exclusions.file_patterns``.
+
+    The forms are the raw input, the absolute path with its directory resolved,
+    the symlink target (also outside every checkout), and each pair from
+    ``_modified_paths``. ``files_touched`` and ``files_modified`` both drop a path
+    that matches in any form, so a symlink cannot carry an excluded file's name in.
+    """
+    from ..core.content_filter import should_skip_file
+
+    if should_skip_file(path, config):
+        return True
+    if not config.get("capture", {}).get("exclusions", {}).get("enabled", False):
+        return False
+    raw = path if os.path.isabs(path) else os.path.join(cwd or "", path)
+    candidate = os.path.join(os.path.realpath(os.path.dirname(raw)), os.path.basename(raw))
+    forms = {candidate, os.path.realpath(candidate)}
+    forms.update(p for pair in _modified_paths(path, cwd, project_root) for p in pair)
+    return any(should_skip_file(p, config) for p in forms)
+
+
 def _resolve_roots(cwd: str) -> RepoRoots | None:
     workspace_root = _find_git_root(cwd)
     if not workspace_root:
@@ -403,7 +424,7 @@ def on_tool_use(data: dict[str, Any]) -> None:
             modified = []
 
         from ..core.config import load_config
-        from ..core.content_filter import should_skip_file, should_skip_tool
+        from ..core.content_filter import should_skip_tool
 
         config = load_config(repo_path)
 
@@ -419,14 +440,14 @@ def on_tool_use(data: dict[str, Any]) -> None:
             edit_paths = [e.get("file_path") for e in edits if isinstance(e, dict)] if isinstance(edits, list) else []
             for key in _TRACKED_INPUT_KEYS:
                 fpath = tool_input.get(key)
-                if not isinstance(fpath, str) or not fpath or should_skip_file(fpath, config):
+                if not isinstance(fpath, str) or not fpath or _path_excluded(fpath, cwd, repo_path, config):
                     continue
                 # files_touched keeps its pre-v24 key set: file_path and path only.
                 if key != "notebook_path" and fpath not in files:
                     files.append(fpath)
                 input_paths.append(fpath)
             for fpath in edit_paths:
-                if isinstance(fpath, str) and fpath and not should_skip_file(fpath, config):
+                if isinstance(fpath, str) and fpath and not _path_excluded(fpath, cwd, repo_path, config):
                     input_paths.append(fpath)
 
         if (
@@ -435,11 +456,8 @@ def on_tool_use(data: dict[str, Any]) -> None:
             and tool_name.casefold() in _MODIFIED_FILE_TOOLS
         ):
             for fpath in input_paths:
-                paths = _modified_paths(fpath, cwd, repo_path)
-                # An edit that changed an excluded file records nothing, whichever form the pattern matches.
-                if any(should_skip_file(p, config) for pair in paths for p in pair):
-                    continue
-                for _, rel in paths:
+                # input_paths already passed _path_excluded, which checks every pair returned here.
+                for _, rel in _modified_paths(fpath, cwd, repo_path):
                     if rel not in modified:
                         modified.append(rel)
 
