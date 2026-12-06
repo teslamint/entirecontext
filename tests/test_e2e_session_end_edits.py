@@ -624,3 +624,105 @@ def test_excluded_target_with_same_relative_name_in_linked_worktree(ec_repo, tmp
         assert _files_modified(conn, sid) == ["src/ok.py"]
     finally:
         conn.close()
+
+
+def _files_touched(conn, session_id: str) -> list[str]:
+    raw = _turn(conn, session_id)["files_touched"]
+    return json.loads(raw) if raw else []
+
+
+@pytest.mark.parametrize(
+    "patterns", ['["*.env", "*/secrets/*"]', '["**/.env", "*/secrets/*"]', '[".env", "secrets/*"]']
+)
+def test_files_touched_drops_path_whose_derived_form_is_excluded(ec_repo, patterns):
+    """files_touched checks the same derived forms as files_modified, for read and edit tools alike."""
+    _prime_repo(ec_repo, {"src/x.py": "x\n"})
+    (ec_repo / ".entirecontext" / "config.toml").write_text(
+        CONFIG + f"\n[capture.exclusions]\nenabled = true\nfile_patterns = {patterns}\n", encoding="utf-8"
+    )
+    (ec_repo / ".env").write_text("TOKEN=x\n", encoding="utf-8")
+    (ec_repo / "secrets").mkdir()
+    (ec_repo / "secrets" / "key").write_text("k\n", encoding="utf-8")
+    (ec_repo / "alias.py").symlink_to(ec_repo / ".env")
+    (ec_repo / "keyalias.py").symlink_to(ec_repo / "secrets" / "key")
+
+    sid = _start_session(ec_repo)
+    for name in ("alias.py", "keyalias.py", ".env", "secrets/key"):
+        _tool(ec_repo, sid, "Read", {"file_path": str(ec_repo / name)})
+        _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / name)})
+    _tool(ec_repo, sid, "Read", {"path": "keyalias.py"})
+    _tool(ec_repo, sid, "Read", {"file_path": str(ec_repo / "src" / "x.py")})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _files_touched(conn, sid) == [str(ec_repo / "src" / "x.py")]
+    finally:
+        conn.close()
+
+
+def test_files_touched_drops_symlink_to_excluded_file_outside_project(ec_repo, tmp_path):
+    """A symlink whose target lies outside every checkout is still checked in its resolved form."""
+    _prime_repo(ec_repo, {"src/x.py": "x\n"})
+    (ec_repo / ".entirecontext" / "config.toml").write_text(
+        CONFIG + '\n[capture.exclusions]\nenabled = true\nfile_patterns = ["*/vault/*"]\n', encoding="utf-8"
+    )
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "token.txt").write_text("t\n", encoding="utf-8")
+    (ec_repo / "notes.txt").symlink_to(vault / "token.txt")
+
+    sid = _start_session(ec_repo)
+    _tool(ec_repo, sid, "Read", {"file_path": str(ec_repo / "notes.txt")})
+    _tool(ec_repo, sid, "Read", {"file_path": str(ec_repo / "src" / "x.py")})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _files_touched(conn, sid) == [str(ec_repo / "src" / "x.py")]
+    finally:
+        conn.close()
+
+
+def test_files_touched_drops_excluded_link_whose_target_is_outside_project(ec_repo, tmp_path):
+    """The link's repo-relative name is checked even when its target lies outside every checkout."""
+    _prime_repo(ec_repo, {"src/x.py": "x\n"})
+    (ec_repo / ".entirecontext" / "config.toml").write_text(
+        CONFIG + '\n[capture.exclusions]\nenabled = true\nfile_patterns = ["secrets/*"]\n', encoding="utf-8"
+    )
+    outside = tmp_path / "key.txt"
+    outside.write_text("k\n", encoding="utf-8")
+    (ec_repo / "secrets").mkdir()
+    (ec_repo / "secrets" / "link").symlink_to(outside)
+
+    sid = _start_session(ec_repo)
+    _tool(ec_repo, sid, "Read", {"file_path": str(ec_repo / "secrets" / "link")})
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "secrets" / "link")})
+    _tool(ec_repo, sid, "Read", {"file_path": str(ec_repo / "src" / "x.py")})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _files_touched(conn, sid) == [str(ec_repo / "src" / "x.py")]
+    finally:
+        conn.close()
+
+
+def test_files_modified_rechecks_pairs_resolved_after_the_input_check(ec_repo, monkeypatch):
+    """A link retargeted after the input check still records no excluded path."""
+    from entirecontext.hooks import turn_capture
+
+    _prime_repo(ec_repo, {"src/x.py": "x\n", "secrets/key.py": "k\n"})
+    (ec_repo / ".entirecontext" / "config.toml").write_text(
+        CONFIG + '\n[capture.exclusions]\nenabled = true\nfile_patterns = ["secrets/*"]\n', encoding="utf-8"
+    )
+    (ec_repo / "alias.py").symlink_to(ec_repo / "secrets" / "key.py")
+    # Simulates a retarget between the input check and the files_modified resolution.
+    monkeypatch.setattr(turn_capture, "_path_excluded", lambda *a, **k: False)
+
+    sid = _start_session(ec_repo)
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "alias.py")})
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "src" / "x.py")})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _files_modified(conn, sid) == ["src/x.py"]
+    finally:
+        conn.close()
