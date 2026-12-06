@@ -463,9 +463,14 @@ def on_tool_use(data: dict[str, Any]) -> None:
             and data.get("is_error") is not True
             and tool_name.casefold() in _MODIFIED_FILE_TOOLS
         ):
+            from ..core.content_filter import should_skip_file
+
             for fpath in input_paths:
-                # input_paths already passed _path_excluded, which checks every pair returned here.
-                for _, rel in _modified_paths(fpath, cwd, repo_path):
+                paths = _modified_paths(fpath, cwd, repo_path)
+                # Check again what is recorded: a symlink can be retargeted after _path_excluded accepted it.
+                if any(should_skip_file(p, config) for pair in paths for p in pair):
+                    continue
+                for _, rel in paths:
                     if rel not in modified:
                         modified.append(rel)
 
