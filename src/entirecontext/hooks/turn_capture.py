@@ -75,9 +75,11 @@ def _path_excluded(path: str, cwd: str, project_root: str, config: dict[str, Any
     """Return whether any form of ``path`` matches ``capture.exclusions.file_patterns``.
 
     The forms are the raw input, the absolute path with its directory resolved,
-    the symlink target (also outside every checkout), and each pair from
-    ``_modified_paths``. ``files_touched`` and ``files_modified`` both drop a path
-    that matches in any form, so a symlink cannot carry an excluded file's name in.
+    the symlink target, and the repo-relative path of each of those two that lies
+    in a checkout of the project. The link and the target are checked on their
+    own, so a link whose target is outside every checkout still has its
+    repo-relative name checked. ``files_touched`` and ``files_modified`` both drop
+    a path that matches in any form.
     """
     from ..core.content_filter import should_skip_file
 
@@ -88,7 +90,13 @@ def _path_excluded(path: str, cwd: str, project_root: str, config: dict[str, Any
     raw = path if os.path.isabs(path) else os.path.join(cwd or "", path)
     candidate = os.path.join(os.path.realpath(os.path.dirname(raw)), os.path.basename(raw))
     forms = {candidate, os.path.realpath(candidate)}
-    forms.update(p for pair in _modified_paths(path, cwd, project_root) for p in pair)
+    for resolved in tuple(forms):
+        workspace = _project_checkout(resolved, project_root)
+        if workspace is not None:
+            try:
+                forms.add(os.path.relpath(resolved, workspace).replace(os.sep, "/"))
+            except ValueError:
+                pass
     return any(should_skip_file(p, config) for p in forms)
 
 

@@ -680,3 +680,26 @@ def test_files_touched_drops_symlink_to_excluded_file_outside_project(ec_repo, t
         assert _files_touched(conn, sid) == [str(ec_repo / "src" / "x.py")]
     finally:
         conn.close()
+
+
+def test_files_touched_drops_excluded_link_whose_target_is_outside_project(ec_repo, tmp_path):
+    """The link's repo-relative name is checked even when its target lies outside every checkout."""
+    _prime_repo(ec_repo, {"src/x.py": "x\n"})
+    (ec_repo / ".entirecontext" / "config.toml").write_text(
+        CONFIG + '\n[capture.exclusions]\nenabled = true\nfile_patterns = ["secrets/*"]\n', encoding="utf-8"
+    )
+    outside = tmp_path / "key.txt"
+    outside.write_text("k\n", encoding="utf-8")
+    (ec_repo / "secrets").mkdir()
+    (ec_repo / "secrets" / "link").symlink_to(outside)
+
+    sid = _start_session(ec_repo)
+    _tool(ec_repo, sid, "Read", {"file_path": str(ec_repo / "secrets" / "link")})
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "secrets" / "link")})
+    _tool(ec_repo, sid, "Read", {"file_path": str(ec_repo / "src" / "x.py")})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _files_touched(conn, sid) == [str(ec_repo / "src" / "x.py")]
+    finally:
+        conn.close()
