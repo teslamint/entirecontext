@@ -703,3 +703,26 @@ def test_files_touched_drops_excluded_link_whose_target_is_outside_project(ec_re
         assert _files_touched(conn, sid) == [str(ec_repo / "src" / "x.py")]
     finally:
         conn.close()
+
+
+def test_files_modified_rechecks_pairs_resolved_after_the_input_check(ec_repo, monkeypatch):
+    """A link retargeted after the input check still records no excluded path."""
+    from entirecontext.hooks import turn_capture
+
+    _prime_repo(ec_repo, {"src/x.py": "x\n", "secrets/key.py": "k\n"})
+    (ec_repo / ".entirecontext" / "config.toml").write_text(
+        CONFIG + '\n[capture.exclusions]\nenabled = true\nfile_patterns = ["secrets/*"]\n', encoding="utf-8"
+    )
+    (ec_repo / "alias.py").symlink_to(ec_repo / "secrets" / "key.py")
+    # Simulates a retarget between the input check and the files_modified resolution.
+    monkeypatch.setattr(turn_capture, "_path_excluded", lambda *a, **k: False)
+
+    sid = _start_session(ec_repo)
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "alias.py")})
+    _tool(ec_repo, sid, "Edit", {"file_path": str(ec_repo / "src" / "x.py")})
+
+    conn = get_db(str(ec_repo))
+    try:
+        assert _files_modified(conn, sid) == ["src/x.py"]
+    finally:
+        conn.close()
