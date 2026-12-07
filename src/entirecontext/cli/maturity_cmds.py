@@ -30,7 +30,7 @@ def verify_stable_cmd(
     from ..core.project import find_project_root, get_project
     from ..db import check_and_migrate, db_path_for, get_current_version, get_db, get_db_snapshot
 
-    if db and repo:
+    if db is not None and repo is not None:
         console.print("[red]Use --repo or --db, not both.[/red]")
         raise typer.Exit(2)
     out = Path(evidence_out)
@@ -39,7 +39,7 @@ def verify_stable_cmd(
         raise typer.Exit(2)
 
     repo_path = None
-    if db:
+    if db is not None:
         try:
             conn = get_db_snapshot(db)
         except sqlite3.DatabaseError as exc:
@@ -57,7 +57,7 @@ def verify_stable_cmd(
         conn = get_db(repo_path)
     try:
         # An empty or foreign file has no schema_version; migrating it would build an empty database.
-        if db and get_current_version(conn) == 0:
+        if db is not None and get_current_version(conn) == 0:
             console.print(f"[red]{db} is not an EntireContext database.[/red]")
             raise typer.Exit(2)
         check_and_migrate(conn)

@@ -715,4 +715,21 @@ def test_verify_stable_refuses_a_db_path_that_is_not_an_ec_database(ec_repo, tmp
     result = _verify_copy(tmp_path, db, evidence, monkeypatch)
     assert result.exit_code == 2, result.output
     assert not evidence.exists()
-    assert (db.read_bytes() if content is not None else None) == content
+    if content is None:
+        assert not db.exists()
+    else:
+        assert db.read_bytes() == content
+
+
+@pytest.mark.parametrize("extra", [["--db", ""], ["--db", "x.db", "--repo", "."]])
+def test_verify_stable_db_refusals_never_open_the_project_database(ec_db, tmp_path, monkeypatch, extra):
+    """An empty --db, or --db with --repo, is refused; the project's database is not measured or migrated."""
+    ec_repo = Path(ec_db.execute("SELECT repo_path FROM projects").fetchone()[0])
+    _copy_db(ec_db, ec_repo / "x.db")
+    monkeypatch.chdir(ec_repo)
+    evidence = tmp_path / "gate.json"
+    result = CliRunner().invoke(
+        app, ["maturity", "verify-stable", *extra, "--since", SINCE, "--evidence-out", str(evidence)]
+    )
+    assert result.exit_code == 2, result.output
+    assert not evidence.exists()
