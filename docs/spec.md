@@ -345,7 +345,9 @@ For `ec futures assess`, pass `--backend ollama` or `--backend omlx --model MODE
 
 ### 7.1.1 Stable gate `[Implemented]`
 
-`ec maturity verify-stable --since ISO --evidence-out PATH [--repo PATH]` checks the stable gate of EC decision `47995ee2`. It exits 0 when every threshold passes, 1 when one fails, and 2 for a usage error. A usage error includes a path with no EntireContext project and an `--evidence-out` path that already exists. Like other `ec` commands, it first applies any pending schema migrations to an older database. After that, it reads all counts in one read transaction and changes no rows. It writes the `stable-gate/v1` JSON to a new file only.
+`ec maturity verify-stable --since ISO --evidence-out PATH [--repo PATH | --db FILE]` checks the stable gate of EC decision `47995ee2`. It exits 0 when every threshold passes, 1 when one fails, and 2 for a usage error. A usage error includes a path with no EntireContext project and an `--evidence-out` path that already exists. Like other `ec` commands, it first applies any pending schema migrations to an older database. After that, it reads all counts in one read transaction and changes no rows. It writes the `stable-gate/v1` JSON to a new file only.
+
+`--db FILE` measures a database file, for example a backup copy in another directory, instead of a project. The command opens the file read-only, copies it into memory, and applies any pending migrations to that in-memory copy only, so the file's contents do not change. SQLite can still create `-wal` and `-shm` files beside it. The copy needs no `projects` row for its path, and the evidence has `repo_head` set to `null`. A missing file, a file that is not an SQLite database, and an SQLite database with no `schema_version` rows are usage errors. `--db` and `--repo` cannot be used together.
 
 | Threshold | Target | Source |
 |---|---|---|

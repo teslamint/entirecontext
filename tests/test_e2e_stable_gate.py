@@ -641,3 +641,78 @@ def test_verify_stable_refuses_existing_evidence_and_uninitialized_repo(ec_repo,
     assert result.exit_code == 2, result.output
     assert not (stray / ".entirecontext").exists()
     assert not (tmp_path / "x.json").exists()
+
+
+def _copy_db(conn, path: Path) -> Path:
+    import sqlite3
+
+    target = sqlite3.connect(path)
+    try:
+        conn.backup(target)
+    finally:
+        target.close()
+    return path
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _verify_copy(cwd: Path, db: Path, evidence: Path, monkeypatch):
+    monkeypatch.chdir(cwd)
+    return CliRunner().invoke(
+        app, ["maturity", "verify-stable", "--db", str(db), "--since", SINCE, "--evidence-out", str(evidence)]
+    )
+
+
+def test_verify_stable_measures_a_copy_read_only(ec_db, tmp_path, monkeypatch):
+    """A copy in another directory is measured without a project row for its path, and its bytes do not change."""
+    session = _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    copy = _copy_db(ec_db, backup / "copy.db")
+    before = _sha256(copy)
+
+    evidence = tmp_path / "gate.json"
+    result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    assert result.exit_code == 1, result.output
+    data = json.loads(evidence.read_text(encoding="utf-8"))
+    assert [s["session_id"] for s in data["qualifying_sessions"]] == [session["session_id"]]
+    assert data["repo_head"] is None
+    assert _sha256(copy) == before
+
+
+def test_verify_stable_migrates_an_older_copy_in_memory_only(ec_db, tmp_path, monkeypatch):
+    import sqlite3
+
+    _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    copy = _copy_db(ec_db, tmp_path / "old.db")
+    old = sqlite3.connect(copy)
+    old.execute("DROP TABLE verdict_adjudications")
+    old.execute("DROP TABLE verdict_samples")
+    # A fresh database records only the current version; mark the copy as v22.
+    old.execute("DELETE FROM schema_version")
+    old.execute("INSERT INTO schema_version (version, description) VALUES (22, 'v22')")
+    old.commit()
+    old.close()
+    before = _sha256(copy)
+
+    evidence = tmp_path / "gate.json"
+    result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    assert result.exit_code == 1, result.output
+    assert json.loads(evidence.read_text(encoding="utf-8"))["observed"]["automatic_sessions"] == 1
+    assert _sha256(copy) == before
+
+
+@pytest.mark.parametrize("content", [None, b"not a database", b""])
+def test_verify_stable_refuses_a_db_path_that_is_not_an_ec_database(ec_repo, tmp_path, monkeypatch, content):
+    db = tmp_path / "x.db"
+    if content is not None:
+        db.write_bytes(content)
+    evidence = tmp_path / "gate.json"
+    result = _verify_copy(tmp_path, db, evidence, monkeypatch)
+    assert result.exit_code == 2, result.output
+    assert not evidence.exists()
+    assert (db.read_bytes() if content is not None else None) == content

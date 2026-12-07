@@ -73,3 +73,24 @@ def get_memory_db() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:", factory=_ECConnection, check_same_thread=False)
     _configure_connection(conn)
     return conn
+
+
+def get_db_snapshot(path: str | Path) -> sqlite3.Connection:
+    """Copy the database file at ``path`` into a new in-memory database.
+
+    The file is opened with ``mode=ro``, so its contents do not change; SQLite
+    can still create ``-wal`` and ``-shm`` files beside it. Migrations and other
+    writes then apply to the in-memory copy only.
+    """
+    source = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        snapshot = sqlite3.connect(":memory:", factory=_ECConnection)
+        try:
+            source.backup(snapshot)
+        except BaseException:
+            snapshot.close()
+            raise
+    finally:
+        source.close()
+    _configure_connection(snapshot)
+    return snapshot
