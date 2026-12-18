@@ -81,16 +81,35 @@ def get_db_snapshot(path: str | Path) -> sqlite3.Connection:
     The file is opened with ``mode=ro``, so its contents do not change; SQLite
     can still create ``-wal`` and ``-shm`` files beside it. Migrations and other
     writes then apply to the in-memory copy only.
+
+    A WAL database must create its ``-shm`` file to open read-only, which fails
+    in a directory without write access. With no ``-wal`` data beside it, the
+    main file holds every commit, so it is then read with ``immutable=1``. With
+    ``-wal`` data, that read would drop commits, so the error is raised instead.
     """
-    source = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+    resolved = Path(path).resolve()
+    snapshot = sqlite3.connect(":memory:", factory=_ECConnection)
     try:
-        snapshot = sqlite3.connect(":memory:", factory=_ECConnection)
         try:
-            source.backup(snapshot)
-        except BaseException:
-            snapshot.close()
-            raise
-    finally:
-        source.close()
+            _backup_from(f"{resolved.as_uri()}?mode=ro", snapshot)
+        except sqlite3.OperationalError:
+            wal = Path(f"{resolved}-wal")
+            if wal.is_file() and wal.stat().st_size > 0:
+                raise sqlite3.OperationalError(
+                    f"{wal} holds commits that are not in the main file, and SQLite cannot read them "
+                    "without write access to the directory; copy both files to a writable directory"
+                ) from None
+            _backup_from(f"{resolved.as_uri()}?mode=ro&immutable=1", snapshot)
+    except BaseException:
+        snapshot.close()
+        raise
     _configure_connection(snapshot)
     return snapshot
+
+
+def _backup_from(uri: str, target: sqlite3.Connection) -> None:
+    source = sqlite3.connect(uri, uri=True)
+    try:
+        source.backup(target)
+    finally:
+        source.close()

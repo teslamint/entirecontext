@@ -684,6 +684,60 @@ def test_verify_stable_measures_a_copy_read_only(ec_db, tmp_path, monkeypatch):
     assert _sha256(copy) == before
 
 
+def _wal_copy(ec_db, directory: Path, *, keep_wal: bool) -> Path:
+    """Write a WAL-mode copy of ``ec_db`` into ``directory``.
+
+    With ``keep_wal`` the copy's last commit exists only in its ``-wal`` file, as in a backup of a live database.
+    """
+    import shutil
+    import sqlite3
+
+    live = directory.parent / f"live-{directory.name}.db"
+    _copy_db(ec_db, live)
+    writer = sqlite3.connect(live)
+    writer.row_factory = sqlite3.Row
+    try:
+        writer.execute("PRAGMA journal_mode=WAL")
+        if keep_wal:
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            _complete_session(writer, started_at="2026-12-06T00:00:00Z")
+            writer.commit()
+            shutil.copy(live, directory / "copy.db")
+            shutil.copy(f"{live}-wal", directory / "copy.db-wal")
+    finally:
+        writer.close()
+    if not keep_wal:
+        shutil.copy(live, directory / "copy.db")
+    return directory / "copy.db"
+
+
+@pytest.mark.parametrize("keep_wal", [False, True])
+def test_verify_stable_reads_a_wal_copy_in_a_read_only_directory(ec_db, tmp_path, monkeypatch, keep_wal):
+    """A WAL copy in a directory without write access is measured; a pending -wal file is never silently ignored."""
+    _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    copy = _wal_copy(ec_db, backup, keep_wal=keep_wal)
+    names = sorted(p.name for p in backup.iterdir())
+    before = _sha256(copy)
+    evidence = tmp_path / "gate.json"
+    backup.chmod(0o555)
+    try:
+        result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    finally:
+        backup.chmod(0o755)
+    assert sorted(p.name for p in backup.iterdir()) == names
+    assert _sha256(copy) == before
+    if keep_wal:
+        # Reading the main file alone would drop the second session, so the command must refuse instead.
+        assert result.exit_code == 2, result.output
+        assert "-wal" in result.output
+        assert not evidence.exists()
+    else:
+        assert result.exit_code == 1, result.output
+        assert json.loads(evidence.read_text(encoding="utf-8"))["observed"]["automatic_sessions"] == 1
+
+
 def test_verify_stable_migrates_an_older_copy_in_memory_only(ec_db, tmp_path, monkeypatch):
     import sqlite3
 
