@@ -48,7 +48,7 @@ def verify_stable_cmd(
             # Resolve once: the evidence names the file that was read, even if a symlink moves afterwards.
             database_file = str(Path(db).resolve())
             conn = get_db_snapshot(database_file)
-        except sqlite3.DatabaseError as exc:
+        except (sqlite3.DatabaseError, OSError) as exc:
             console.print(f"[red]Cannot read {db} as a database: {exc}[/red]")
             raise typer.Exit(2)
     else:

@@ -803,6 +803,25 @@ def test_verify_stable_refuses_a_copy_whose_wal_disappears_while_it_is_copied(ec
     assert not evidence.exists()
 
 
+@pytest.mark.parametrize("target", ["unreadable", "directory"])
+def test_verify_stable_refuses_a_db_path_it_cannot_read(ec_db, tmp_path, monkeypatch, target):
+    """An unreadable file or a directory exits 2 like other input refusals, never 1 like a threshold failure."""
+    path = tmp_path / "in"
+    if target == "directory":
+        path.mkdir()
+    else:
+        _copy_db(ec_db, path)
+        path.chmod(0o000)
+    evidence = tmp_path / "gate.json"
+    try:
+        result = _verify_copy(tmp_path, path, evidence, monkeypatch)
+    finally:
+        path.chmod(0o755)
+    assert result.exit_code == 2, result.output
+    assert "Cannot read" in result.output
+    assert not evidence.exists()
+
+
 def test_verify_stable_evidence_names_the_file_that_was_read(ec_db, tmp_path, monkeypatch):
     """--db through a symlink records the target read at snapshot time, even if the link moves afterwards."""
     from entirecontext.core import maturity
