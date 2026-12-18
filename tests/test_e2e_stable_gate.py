@@ -253,6 +253,29 @@ def test_sample_covers_rare_verdicts_and_hides_verdicts(ec_repo, ec_db, monkeypa
     assert all(len(classes) > 1 for classes in by_position.values()), by_position
 
 
+def test_sample_skips_assessments_with_no_evidence(ec_db):
+    """An item with no commit subject and no diff summary can only be guessed, so it is never drawn."""
+    from entirecontext.core.auto_assess import NO_COMMIT_IMPACT
+    from entirecontext.core.verdict_adjudication import create_verdict_sample
+
+    with_evidence = _seed_assessments(ec_db, {"neutral": 2, "expand": 1})
+    empty = _seed_assessments(ec_db, {"neutral": 3})
+    ec_db.execute(
+        f"UPDATE assessments SET impact_summary = ?, diff_summary = NULL WHERE id IN ({','.join('?' * len(empty))})",
+        (NO_COMMIT_IMPACT, *empty),
+    )
+    # An empty diff summary is as empty as a missing one.
+    ec_db.execute("UPDATE assessments SET diff_summary = '' WHERE id = ?", (next(iter(empty)),))
+    # The placeholder subject alone, or an empty diff alone, still leaves evidence to judge.
+    subject_only = _seed_assessments(ec_db, {"neutral": 1})
+    ec_db.execute("UPDATE assessments SET diff_summary = '' WHERE id = ?", (*subject_only,))
+    diff_only = _seed_assessments(ec_db, {"neutral": 1})
+    ec_db.execute("UPDATE assessments SET impact_summary = ? WHERE id = ?", (NO_COMMIT_IMPACT, *diff_only))
+
+    picked = {item["assessment_id"] for item in create_verdict_sample(ec_db, size=20, seed=3)["items"]}
+    assert picked == set(with_evidence) | set(subject_only) | set(diff_only)
+
+
 def test_sample_survives_new_assessments(ec_db):
     from entirecontext.core.verdict_adjudication import create_verdict_sample, record_verdict_adjudication
 

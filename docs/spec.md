@@ -359,7 +359,7 @@ For `ec futures assess`, pass `--backend ollama` or `--backend omlx --model MODE
 
 A qualifying session has ended, is not a backend call, and has a turn and an assessment. One retrieval selection of the session must link to a `session_end` application and a `session_end` outcome of the same session.
 
-`ec checkpoint verdict-sample --size N --seed N` draws a sample of rule-based assessments that have no adjudication. Each verdict class with rows gets a slot before the largest class fills the rest. The output shows assessment IDs and summaries, not verdicts. `ec checkpoint verdict-adjudicate SAMPLE_ID ASSESSMENT_ID VERDICT --kind human|model --adjudicator ID --rubric-version V` records one verdict. It rejects an unknown sample, an unlisted or already adjudicated assessment, and a model that adjudicates its own assessment. No command calls a model.
+`ec checkpoint verdict-sample --size N --seed N` draws a sample of rule-based assessments that have no adjudication. It skips an assessment that has neither a commit subject nor a diff summary, because an adjudicator has nothing to judge. Each verdict class with rows gets a slot before the largest class fills the rest. The output shows assessment IDs and summaries, not verdicts. `ec checkpoint verdict-adjudicate SAMPLE_ID ASSESSMENT_ID VERDICT --kind human|model --adjudicator ID --rubric-version V` records one verdict. It rejects an unknown sample, an unlisted or already adjudicated assessment, and a model that adjudicates its own assessment. No command calls a model.
 
 ## 7.2 MCP exposure `[Implemented]`
 
