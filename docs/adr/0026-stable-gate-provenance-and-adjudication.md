@@ -6,6 +6,8 @@ Date: 2026-12-03
 
 Accepted
 
+The promotion rule is refined by [ADR 0028](0028-stable-gate-counts-project-runs-only.md): only a project run counts.
+
 ## Context
 
 The ROADMAP v1.0 item "Alpha → stable status" waits for production evidence that the `capture→distill→retrieve→intervene→outcome` loop completes in more than one real session. EC decision `47995ee2` defines that evidence: the maturity targets, 30 independent blinded verdict adjudications, and five complete automatic sessions. The unmerged branch `feat/roadmap-completion` built this as schema v18. `main` shipped a different v18–v22, so that work could not merge.
