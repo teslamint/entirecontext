@@ -641,3 +641,358 @@ def test_verify_stable_refuses_existing_evidence_and_uninitialized_repo(ec_repo,
     assert result.exit_code == 2, result.output
     assert not (stray / ".entirecontext").exists()
     assert not (tmp_path / "x.json").exists()
+
+
+def _copy_db(conn, path: Path) -> Path:
+    import sqlite3
+
+    target = sqlite3.connect(path)
+    try:
+        conn.backup(target)
+    finally:
+        target.close()
+    return path
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _verify_copy(cwd: Path, db: Path, evidence: Path, monkeypatch):
+    monkeypatch.chdir(cwd)
+    return CliRunner().invoke(
+        app, ["maturity", "verify-stable", "--db", str(db), "--since", SINCE, "--evidence-out", str(evidence)]
+    )
+
+
+def test_verify_stable_measures_a_copy_read_only(ec_db, tmp_path, monkeypatch):
+    """A copy in another directory is measured without a project row for its path, and its bytes do not change."""
+    session = _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    copy = _copy_db(ec_db, backup / "copy.db")
+    before = _sha256(copy)
+
+    evidence = tmp_path / "gate.json"
+    result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    assert result.exit_code == 1, result.output
+    data = json.loads(evidence.read_text(encoding="utf-8"))
+    assert [s["session_id"] for s in data["qualifying_sessions"]] == [session["session_id"]]
+    assert data["repo_head"] is None
+    assert data["database_file"] == str(copy.resolve())
+    # A file measurement must not read like the release gate passing or failing.
+    assert "Stable gate passed" not in result.output
+    assert "does not count for the stable gate" in result.output
+    assert _sha256(copy) == before
+
+
+def _wal_copy(ec_db, directory: Path, *, keep_wal: bool, empty_wal: bool = False) -> Path:
+    """Write a WAL-mode copy of ``ec_db`` into ``directory``.
+
+    With ``keep_wal`` the copy's last commit exists only in its ``-wal`` file, as in a backup of a live database.
+    With ``empty_wal`` the copy has an empty ``-wal`` file, as after a TRUNCATE checkpoint.
+    """
+    import shutil
+    import sqlite3
+
+    live = directory.parent / f"live-{directory.name}.db"
+    _copy_db(ec_db, live)
+    writer = sqlite3.connect(live)
+    writer.row_factory = sqlite3.Row
+    try:
+        writer.execute("PRAGMA journal_mode=WAL")
+        if keep_wal:
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            _complete_session(writer, started_at="2026-12-06T00:00:00Z")
+            writer.commit()
+            shutil.copy(live, directory / "copy.db")
+            shutil.copy(f"{live}-wal", directory / "copy.db-wal")
+    finally:
+        writer.close()
+    if not keep_wal:
+        shutil.copy(live, directory / "copy.db")
+    if empty_wal:
+        (directory / "copy.db-wal").write_bytes(b"")
+    return directory / "copy.db"
+
+
+@pytest.mark.parametrize(("keep_wal", "empty_wal"), [(False, False), (False, True), (True, False)])
+def test_verify_stable_reads_a_wal_copy_in_a_read_only_directory(ec_db, tmp_path, monkeypatch, keep_wal, empty_wal):
+    """A WAL copy in a directory without write access is measured with every commit, including -wal ones."""
+    _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    copy = _wal_copy(ec_db, backup, keep_wal=keep_wal, empty_wal=empty_wal)
+    names = sorted(p.name for p in backup.iterdir())
+    before = _sha256(copy)
+    evidence = tmp_path / "gate.json"
+    backup.chmod(0o555)
+    try:
+        result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    finally:
+        backup.chmod(0o755)
+    assert sorted(p.name for p in backup.iterdir()) == names
+    assert _sha256(copy) == before
+    assert result.exit_code == 1, result.output
+    # The second session exists only in the -wal file; reading the main file alone would drop it.
+    expected = 2 if keep_wal else 1
+    assert json.loads(evidence.read_text(encoding="utf-8"))["observed"]["automatic_sessions"] == expected
+
+
+def test_verify_stable_refuses_a_copy_whose_wal_appears_while_it_is_copied(ec_db, tmp_path, monkeypatch):
+    """The private copy takes no lock, so a -wal file published after the main file is copied makes it refuse."""
+    import shutil
+
+    from entirecontext.db import connection
+
+    _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    copy = _wal_copy(ec_db, backup, keep_wal=False)
+    real = shutil.copyfile
+
+    def copy_then_publish_wal(src, dst):
+        real(src, dst)
+        if str(src) == str(copy):
+            backup.chmod(0o755)
+            Path(f"{copy}-wal").write_bytes(b"\0" * 4096)
+            backup.chmod(0o555)
+
+    monkeypatch.setattr(connection.shutil, "copyfile", copy_then_publish_wal)
+    evidence = tmp_path / "gate.json"
+    backup.chmod(0o555)
+    try:
+        result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    finally:
+        backup.chmod(0o755)
+    assert result.exit_code == 2, result.output
+    assert "changed while it was copied" in " ".join(result.output.split())
+    assert not evidence.exists()
+
+
+def test_verify_stable_refuses_a_copy_whose_wal_disappears_while_it_is_copied(ec_db, tmp_path, monkeypatch):
+    """A -wal file removed between discovery and its copy is a changed source (exit 2), not a crash."""
+    import shutil
+
+    from entirecontext.db import connection
+
+    _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    copy = _wal_copy(ec_db, backup, keep_wal=True)
+    real = shutil.copyfile
+
+    def copy_then_remove_wal(src, dst):
+        real(src, dst)
+        if str(src) == str(copy):
+            backup.chmod(0o755)
+            Path(f"{copy}-wal").unlink()
+            backup.chmod(0o555)
+
+    monkeypatch.setattr(connection.shutil, "copyfile", copy_then_remove_wal)
+    evidence = tmp_path / "gate.json"
+    backup.chmod(0o555)
+    try:
+        result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    finally:
+        backup.chmod(0o755)
+    assert result.exit_code == 2, result.output
+    assert "changed while it was copied" in " ".join(result.output.split())
+    assert not evidence.exists()
+
+
+@pytest.mark.parametrize("target", ["unreadable", "directory"])
+def test_verify_stable_refuses_a_db_path_it_cannot_read(ec_db, tmp_path, monkeypatch, target):
+    """An unreadable file or a directory exits 2 like other input refusals, never 1 like a threshold failure."""
+    path = tmp_path / "in"
+    if target == "directory":
+        path.mkdir()
+    else:
+        _copy_db(ec_db, path)
+        path.chmod(0o000)
+    evidence = tmp_path / "gate.json"
+    try:
+        result = _verify_copy(tmp_path, path, evidence, monkeypatch)
+    finally:
+        path.chmod(0o755)
+    assert result.exit_code == 2, result.output
+    assert "Cannot read" in result.output
+    assert not evidence.exists()
+
+
+def test_verify_stable_evidence_names_the_file_that_was_read(ec_db, tmp_path, monkeypatch):
+    """--db through a symlink records the target read at snapshot time, even if the link moves afterwards."""
+    from entirecontext.core import maturity
+
+    _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    first = _copy_db(ec_db, tmp_path / "first.db")
+    second = _copy_db(ec_db, tmp_path / "second.db")
+    link = tmp_path / "latest.db"
+    link.symlink_to(first)
+    real = maturity.verify_stable
+
+    def rotate_then_verify(conn, **kwargs):
+        link.unlink()
+        link.symlink_to(second)
+        return real(conn, **kwargs)
+
+    monkeypatch.setattr(maturity, "verify_stable", rotate_then_verify)
+    evidence = tmp_path / "gate.json"
+    result = _verify_copy(tmp_path, link, evidence, monkeypatch)
+    assert result.exit_code == 1, result.output
+    assert json.loads(evidence.read_text(encoding="utf-8"))["database_file"] == str(first.resolve())
+
+
+def test_verify_stable_refuses_a_locked_copy_instead_of_waiting(ec_db, tmp_path, monkeypatch):
+    """A copy that another process holds an exclusive lock on exits 2 after the busy timeout."""
+    import subprocess
+    import sys
+
+    from entirecontext.db import connection
+
+    copy = _copy_db(ec_db, tmp_path / "copy.db")
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sqlite3, sys, time\n"
+            "c = sqlite3.connect(sys.argv[1]); c.execute('PRAGMA journal_mode=DELETE')\n"
+            "c.execute('BEGIN EXCLUSIVE'); c.execute('CREATE TABLE scratch (x)')\n"
+            "print('locked', flush=True); time.sleep(60)\n",
+            str(copy),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "locked"
+        monkeypatch.setattr(connection, "_SNAPSHOT_BUSY_TIMEOUT", 0.2)
+        evidence = tmp_path / "gate.json"
+        result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    finally:
+        holder.kill()
+        holder.wait()
+    assert result.exit_code == 2, result.output
+    assert "locked" in result.output
+    assert not evidence.exists()
+
+
+@pytest.mark.parametrize("read_only_dir", [False, True])
+def test_verify_stable_recovers_a_hot_rollback_journal_on_a_private_copy(ec_db, tmp_path, monkeypatch, read_only_dir):
+    """A writer that stopped mid-transaction leaves a hot -journal; it is rolled back on a copy, not on the source."""
+    import subprocess
+    import sys
+
+    _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    copy = _copy_db(ec_db, backup / "copy.db")
+    # A small cache spills uncommitted pages into the main file; os._exit skips the rollback.
+    writer = (
+        "import os, sqlite3, sys\n"
+        "c = sqlite3.connect(sys.argv[1]); c.execute('PRAGMA journal_mode=DELETE')\n"
+        "c.execute('CREATE TABLE scratch (tag INTEGER, x BLOB)')\n"
+        "c.executemany('INSERT INTO scratch VALUES (0, zeroblob(4000))', [()] * 300); c.commit()\n"
+        "c.execute('PRAGMA cache_size=2'); c.execute('BEGIN'); c.execute('UPDATE scratch SET tag = 1')\n"
+        "os._exit(0)\n"
+    )
+    subprocess.run([sys.executable, "-c", writer, str(copy)], check=True)
+    journal = Path(f"{copy}-journal")
+    assert journal.stat().st_size > 0
+    before = (_sha256(copy), _sha256(journal))
+    names = sorted(p.name for p in backup.iterdir())
+
+    evidence = tmp_path / "gate.json"
+    if read_only_dir:
+        backup.chmod(0o555)
+    try:
+        result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    finally:
+        backup.chmod(0o755)
+    assert result.exit_code == 1, result.output
+    assert json.loads(evidence.read_text(encoding="utf-8"))["observed"]["automatic_sessions"] == 1
+    assert (_sha256(copy), _sha256(journal)) == before
+    assert sorted(p.name for p in backup.iterdir()) == names
+    # The uncommitted update is rolled back on the private copy; without the journal, spilled pages show tag 1.
+    from entirecontext.db import get_db_snapshot
+
+    if read_only_dir:
+        backup.chmod(0o555)
+    try:
+        snapshot = get_db_snapshot(copy)
+    finally:
+        backup.chmod(0o755)
+    try:
+        assert snapshot.execute("SELECT sum(tag) FROM scratch").fetchone()[0] == 0
+    finally:
+        snapshot.close()
+
+
+def test_verify_stable_db_pass_exits_zero_but_is_not_the_gate(ec_db, tmp_path, monkeypatch):
+    """A file that meets every threshold exits 0, prints no gate verdict, and names itself in the evidence."""
+    for day in range(5):
+        _complete_session(ec_db, started_at=f"2026-12-0{day + 5}T00:00:00Z")
+    _adjudicate_all(ec_db, 30)
+    _passing_stats(monkeypatch)
+    copy = _copy_db(ec_db, tmp_path / "copy.db")
+
+    evidence = tmp_path / "gate.json"
+    result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert "Thresholds met: True" in result.output
+    assert "Stable gate passed" not in result.output
+    data = json.loads(evidence.read_text(encoding="utf-8"))
+    assert (data["passed"], data["repo_head"], data["database_file"]) == (True, None, str(copy.resolve()))
+
+
+def test_verify_stable_migrates_an_older_copy_in_memory_only(ec_db, tmp_path, monkeypatch):
+    import sqlite3
+
+    _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    copy = _copy_db(ec_db, tmp_path / "old.db")
+    old = sqlite3.connect(copy)
+    old.execute("DROP TABLE verdict_adjudications")
+    old.execute("DROP TABLE verdict_samples")
+    # A fresh database records only the current version; mark the copy as v22.
+    old.execute("DELETE FROM schema_version")
+    old.execute("INSERT INTO schema_version (version, description) VALUES (22, 'v22')")
+    old.commit()
+    old.close()
+    before = _sha256(copy)
+
+    evidence = tmp_path / "gate.json"
+    result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    assert result.exit_code == 1, result.output
+    assert json.loads(evidence.read_text(encoding="utf-8"))["observed"]["automatic_sessions"] == 1
+    assert _sha256(copy) == before
+
+
+@pytest.mark.parametrize("content", [None, b"not a database", b""])
+def test_verify_stable_refuses_a_db_path_that_is_not_an_ec_database(ec_repo, tmp_path, monkeypatch, content):
+    db = tmp_path / "x.db"
+    if content is not None:
+        db.write_bytes(content)
+    evidence = tmp_path / "gate.json"
+    result = _verify_copy(tmp_path, db, evidence, monkeypatch)
+    assert result.exit_code == 2, result.output
+    assert not evidence.exists()
+    if content is None:
+        assert not db.exists()
+    else:
+        assert db.read_bytes() == content
+
+
+@pytest.mark.parametrize("extra", [["--db", ""], ["--db", "x.db", "--repo", "."]])
+def test_verify_stable_db_refusals_never_open_the_project_database(ec_db, tmp_path, monkeypatch, extra):
+    """An empty --db, or --db with --repo, is refused; the project's database is not measured or migrated."""
+    ec_repo = Path(ec_db.execute("SELECT repo_path FROM projects").fetchone()[0])
+    _copy_db(ec_db, ec_repo / "x.db")
+    monkeypatch.chdir(ec_repo)
+    evidence = tmp_path / "gate.json"
+    result = CliRunner().invoke(
+        app, ["maturity", "verify-stable", *extra, "--since", SINCE, "--evidence-out", str(evidence)]
+    )
+    assert result.exit_code == 2, result.output
+    assert not evidence.exists()

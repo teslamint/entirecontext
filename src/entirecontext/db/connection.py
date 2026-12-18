@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import sqlite3
+import tempfile
 from pathlib import Path
 
 _GLOBAL_DB_DIR = Path.home() / ".entirecontext" / "db"
@@ -73,3 +76,86 @@ def get_memory_db() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:", factory=_ECConnection, check_same_thread=False)
     _configure_connection(conn)
     return conn
+
+
+def get_db_snapshot(path: str | Path) -> sqlite3.Connection:
+    """Copy the database file at ``path`` into a new in-memory database.
+
+    The file is opened with ``mode=ro``, so its contents do not change; SQLite
+    can still create ``-wal`` and ``-shm`` files beside it. Migrations and other
+    writes then apply to the in-memory copy only.
+
+    Some files cannot be opened with ``mode=ro`` because SQLite would have to
+    write first: a WAL database in a directory without write access cannot
+    create its ``-shm`` file, and a hot rollback ``-journal`` needs recovery.
+    The main file and any ``-wal`` and ``-journal`` files are then copied into a
+    private temporary directory, and SQLite opens that copy normally, so it
+    replays the WAL or rolls back the journal there. The copy takes no lock, so
+    a source file that changes during the copy raises an error.
+
+    A file that another process holds locked raises an error after
+    ``_SNAPSHOT_BUSY_TIMEOUT`` seconds instead of waiting.
+    """
+    resolved = Path(path).resolve()
+    snapshot = sqlite3.connect(":memory:", factory=_ECConnection)
+    try:
+        try:
+            _backup_from(f"{resolved.as_uri()}?mode=ro", snapshot)
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode not in _NEEDS_WRITE_ERRORS:
+                raise
+            _backup_from_private_copy(resolved, snapshot)
+    except BaseException:
+        snapshot.close()
+        raise
+    _configure_connection(snapshot)
+    return snapshot
+
+
+_SNAPSHOT_BUSY_TIMEOUT = 5.0
+# SQLITE_CANTOPEN: a WAL file with a -wal file present, in a directory without write access.
+_NEEDS_WRITE_ERRORS = frozenset(
+    {sqlite3.SQLITE_READONLY_DIRECTORY, sqlite3.SQLITE_READONLY_ROLLBACK, sqlite3.SQLITE_CANTOPEN}
+)
+_SIDE_FILES = ("", "-wal", "-journal")
+
+
+def _source_identity(path: Path) -> tuple[tuple[int, int, int, int] | None, ...]:
+    identity: list[tuple[int, int, int, int] | None] = []
+    for suffix in _SIDE_FILES:
+        try:
+            st = os.stat(f"{path}{suffix}")
+        except FileNotFoundError:
+            identity.append(None)
+        else:
+            identity.append((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns))
+    return tuple(identity)
+
+
+def _backup_from_private_copy(path: Path, target: sqlite3.Connection) -> None:
+    before = _source_identity(path)
+    with tempfile.TemporaryDirectory(prefix="ec-snapshot-") as tmp:
+        copy = Path(tmp) / path.name
+        try:
+            for suffix, present in zip(_SIDE_FILES, before):
+                if present is not None:
+                    shutil.copyfile(f"{path}{suffix}", f"{copy}{suffix}")
+            changed = _source_identity(path) != before
+        except FileNotFoundError:
+            changed = True
+        if changed:
+            raise sqlite3.OperationalError(
+                f"{path} changed while it was copied; measure a copy that is not being written"
+            )
+        _backup_from(copy.as_uri(), target)
+
+
+def _backup_from(uri: str, target: sqlite3.Connection) -> None:
+    source = sqlite3.connect(uri, uri=True, timeout=_SNAPSHOT_BUSY_TIMEOUT)
+    try:
+        # backup() retries a busy source without a limit; a read transaction fails after the busy timeout instead.
+        source.execute("BEGIN")
+        source.execute("SELECT count(*) FROM sqlite_schema").fetchone()
+        source.backup(target)
+    finally:
+        source.close()

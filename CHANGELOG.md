@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Schema v23 records where each context application and decision outcome came from: `manual`, `session_end`, `backfill`, or `system`. CLI and MCP writes are always `manual`, whatever the note says. Rows recorded before v23 are `manual`. See ADR 0026.
 - `ec maturity verify-stable --since ISO --evidence-out PATH` checks the stable-status gate from database rows: maturity 75, `applied_context_rate` 10%, `lesson_reuse_rate` 20%, 30 independent verdict adjudications, and 5 real sessions that complete the loop with automatic rows. It writes `stable-gate/v1` JSON and exits 1 while any threshold fails.
+- `ec maturity verify-stable --db FILE` measures a database copy read-only: it migrates an in-memory copy, needs no `projects` row for the file's path, and leaves the file's contents unchanged. Before, a backup copy in another directory needed a hand-edited `projects` row, and the command migrated the database it opened.
 - `ec checkpoint verdict-sample` and `ec checkpoint verdict-adjudicate` record blinded, independent verdicts for rule-based assessments. `ec checkpoint assess-accuracy` reports their count and agreement.
 
 ### Fixed

@@ -588,6 +588,7 @@ Use events to group work.
 Use rewind to inspect checkpoint state.
 Use context telemetry to record retrieval use.
 Use `ec maturity verify-stable` to check whether the stable-status gate passes.
+Use `ec maturity verify-stable --db FILE` to measure a backup copy read-only.
 
 ### 8.5 Decision memory
 
