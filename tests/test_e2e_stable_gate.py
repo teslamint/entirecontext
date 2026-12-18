@@ -768,8 +768,62 @@ def test_verify_stable_refuses_a_copy_whose_wal_appears_while_it_is_copied(ec_db
     finally:
         backup.chmod(0o755)
     assert result.exit_code == 2, result.output
-    assert "changed while it was copied" in result.output
+    assert "changed while it was copied" in " ".join(result.output.split())
     assert not evidence.exists()
+
+
+def test_verify_stable_refuses_a_copy_whose_wal_disappears_while_it_is_copied(ec_db, tmp_path, monkeypatch):
+    """A -wal file removed between discovery and its copy is a changed source (exit 2), not a crash."""
+    import shutil
+
+    from entirecontext.db import connection
+
+    _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    copy = _wal_copy(ec_db, backup, keep_wal=True)
+    real = shutil.copyfile
+
+    def copy_then_remove_wal(src, dst):
+        real(src, dst)
+        if str(src) == str(copy):
+            backup.chmod(0o755)
+            Path(f"{copy}-wal").unlink()
+            backup.chmod(0o555)
+
+    monkeypatch.setattr(connection.shutil, "copyfile", copy_then_remove_wal)
+    evidence = tmp_path / "gate.json"
+    backup.chmod(0o555)
+    try:
+        result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    finally:
+        backup.chmod(0o755)
+    assert result.exit_code == 2, result.output
+    assert "changed while it was copied" in " ".join(result.output.split())
+    assert not evidence.exists()
+
+
+def test_verify_stable_evidence_names_the_file_that_was_read(ec_db, tmp_path, monkeypatch):
+    """--db through a symlink records the target read at snapshot time, even if the link moves afterwards."""
+    from entirecontext.core import maturity
+
+    _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    first = _copy_db(ec_db, tmp_path / "first.db")
+    second = _copy_db(ec_db, tmp_path / "second.db")
+    link = tmp_path / "latest.db"
+    link.symlink_to(first)
+    real = maturity.verify_stable
+
+    def rotate_then_verify(conn, **kwargs):
+        link.unlink()
+        link.symlink_to(second)
+        return real(conn, **kwargs)
+
+    monkeypatch.setattr(maturity, "verify_stable", rotate_then_verify)
+    evidence = tmp_path / "gate.json"
+    result = _verify_copy(tmp_path, link, evidence, monkeypatch)
+    assert result.exit_code == 1, result.output
+    assert json.loads(evidence.read_text(encoding="utf-8"))["database_file"] == str(first.resolve())
 
 
 def test_verify_stable_refuses_a_locked_copy_instead_of_waiting(ec_db, tmp_path, monkeypatch):

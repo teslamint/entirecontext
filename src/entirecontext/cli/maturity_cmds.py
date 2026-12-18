@@ -42,9 +42,12 @@ def verify_stable_cmd(
         raise typer.Exit(2)
 
     repo_path = None
+    database_file = None
     if db is not None:
         try:
-            conn = get_db_snapshot(db)
+            # Resolve once: the evidence names the file that was read, even if a symlink moves afterwards.
+            database_file = str(Path(db).resolve())
+            conn = get_db_snapshot(database_file)
         except sqlite3.DatabaseError as exc:
             console.print(f"[red]Cannot read {db} as a database: {exc}[/red]")
             raise typer.Exit(2)
@@ -72,7 +75,7 @@ def verify_stable_cmd(
         conn.close()
 
     # A file measurement names its source, so its evidence cannot pass as a project's gate result.
-    result["database_file"] = str(Path(db).resolve()) if db is not None else None
+    result["database_file"] = database_file
     try:
         write_stable_evidence(result, out)
     except FileExistsError:

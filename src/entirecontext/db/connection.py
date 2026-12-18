@@ -136,10 +136,14 @@ def _backup_from_private_copy(path: Path, target: sqlite3.Connection) -> None:
     before = _source_identity(path)
     with tempfile.TemporaryDirectory(prefix="ec-snapshot-") as tmp:
         copy = Path(tmp) / path.name
-        for suffix, present in zip(_SIDE_FILES, before):
-            if present is not None:
-                shutil.copyfile(f"{path}{suffix}", f"{copy}{suffix}")
-        if _source_identity(path) != before:
+        try:
+            for suffix, present in zip(_SIDE_FILES, before):
+                if present is not None:
+                    shutil.copyfile(f"{path}{suffix}", f"{copy}{suffix}")
+            changed = _source_identity(path) != before
+        except FileNotFoundError:
+            changed = True
+        if changed:
             raise sqlite3.OperationalError(
                 f"{path} changed while it was copied; measure a copy that is not being written"
             )
