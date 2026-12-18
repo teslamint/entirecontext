@@ -20,7 +20,10 @@ def verify_stable_cmd(
     ),
     repo: Optional[str] = typer.Option(None, "--repo", help="Project root (default: current repository)"),
     db: Optional[str] = typer.Option(
-        None, "--db", help="Measure this database file read-only, for example a backup copy, instead of a project"
+        None,
+        "--db",
+        help="Measure this database file read-only, for example a backup copy, instead of a project. "
+        "The result does not count for the stable gate.",
     ),
 ) -> None:
     """Check the stable gate from database rows. Exits 1 when any threshold fails, 2 on a usage error."""
