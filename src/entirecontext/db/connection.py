@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
+import tempfile
 from pathlib import Path
 
 _GLOBAL_DB_DIR = Path.home() / ".entirecontext" / "db"
@@ -83,39 +85,26 @@ def get_db_snapshot(path: str | Path) -> sqlite3.Connection:
     can still create ``-wal`` and ``-shm`` files beside it. Migrations and other
     writes then apply to the in-memory copy only.
 
-    A WAL database must create its ``-shm`` file to open read-only, which fails
-    in a directory without write access: SQLite reports ``SQLITE_READONLY_DIRECTORY``,
-    or ``SQLITE_CANTOPEN`` when a ``-wal`` file is present. With no ``-wal`` data,
-    the main file holds every commit, so it is then read with ``immutable=1``.
-    That read takes no lock, so the main file and the ``-wal`` file are checked
-    again afterwards, and a change raises an error. With ``-wal`` data, the read
-    would drop commits, so the error is raised instead. Every other error, such
-    as a hot rollback journal that needs recovery, is raised as is:
-    ``immutable=1`` would skip the recovery and read uncommitted pages.
+    Some files cannot be opened with ``mode=ro`` because SQLite would have to
+    write first: a WAL database in a directory without write access cannot
+    create its ``-shm`` file, and a hot rollback ``-journal`` needs recovery.
+    The main file and any ``-wal`` and ``-journal`` files are then copied into a
+    private temporary directory, and SQLite opens that copy normally, so it
+    replays the WAL or rolls back the journal there. The copy takes no lock, so
+    a source file that changes during the copy raises an error.
 
     A file that another process holds locked raises an error after
     ``_SNAPSHOT_BUSY_TIMEOUT`` seconds instead of waiting.
     """
     resolved = Path(path).resolve()
-    wal = Path(f"{resolved}-wal")
     snapshot = sqlite3.connect(":memory:", factory=_ECConnection)
     try:
         try:
             _backup_from(f"{resolved.as_uri()}?mode=ro", snapshot)
         except sqlite3.OperationalError as exc:
-            if os.access(resolved.parent, os.W_OK) or exc.sqlite_errorcode not in _READ_ONLY_DIRECTORY_ERRORS:
+            if exc.sqlite_errorcode not in _NEEDS_WRITE_ERRORS:
                 raise
-            if _wal_size(wal):
-                raise sqlite3.OperationalError(
-                    f"{wal} holds commits that are not in the main file, and SQLite cannot read them "
-                    "without write access to the directory; copy both files to a writable directory"
-                ) from None
-            before = (_file_identity(resolved), _wal_size(wal))
-            _backup_from(f"{resolved.as_uri()}?mode=ro&immutable=1", snapshot)
-            if (_file_identity(resolved), _wal_size(wal)) != before:
-                raise sqlite3.OperationalError(
-                    f"{resolved} changed while it was read without a lock; measure a copy that is not being written"
-                ) from None
+            _backup_from_private_copy(resolved, snapshot)
     except BaseException:
         snapshot.close()
         raise
@@ -124,19 +113,37 @@ def get_db_snapshot(path: str | Path) -> sqlite3.Connection:
 
 
 _SNAPSHOT_BUSY_TIMEOUT = 5.0
-_READ_ONLY_DIRECTORY_ERRORS = frozenset({sqlite3.SQLITE_READONLY_DIRECTORY, sqlite3.SQLITE_CANTOPEN})
+# SQLITE_CANTOPEN: a WAL file with a -wal file present, in a directory without write access.
+_NEEDS_WRITE_ERRORS = frozenset(
+    {sqlite3.SQLITE_READONLY_DIRECTORY, sqlite3.SQLITE_READONLY_ROLLBACK, sqlite3.SQLITE_CANTOPEN}
+)
+_SIDE_FILES = ("", "-wal", "-journal")
 
 
-def _wal_size(wal: Path) -> int:
-    try:
-        return wal.stat().st_size
-    except FileNotFoundError:
-        return 0
+def _source_identity(path: Path) -> tuple[tuple[int, int, int, int] | None, ...]:
+    identity: list[tuple[int, int, int, int] | None] = []
+    for suffix in _SIDE_FILES:
+        try:
+            st = os.stat(f"{path}{suffix}")
+        except FileNotFoundError:
+            identity.append(None)
+        else:
+            identity.append((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns))
+    return tuple(identity)
 
 
-def _file_identity(path: Path) -> tuple[int, int, int, int]:
-    st = path.stat()
-    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+def _backup_from_private_copy(path: Path, target: sqlite3.Connection) -> None:
+    before = _source_identity(path)
+    with tempfile.TemporaryDirectory(prefix="ec-snapshot-") as tmp:
+        copy = Path(tmp) / path.name
+        for suffix, present in zip(_SIDE_FILES, before):
+            if present is not None:
+                shutil.copyfile(f"{path}{suffix}", f"{copy}{suffix}")
+        if _source_identity(path) != before:
+            raise sqlite3.OperationalError(
+                f"{path} changed while it was copied; measure a copy that is not being written"
+            )
+        _backup_from(copy.as_uri(), target)
 
 
 def _backup_from(uri: str, target: sqlite3.Connection) -> None:
