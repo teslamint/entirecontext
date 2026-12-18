@@ -5,6 +5,8 @@ import sqlite3
 
 _EXPAND_RE = re.compile(r"^feat[\s(:]", re.IGNORECASE)
 _NARROW_RE = re.compile(r"^revert[\s(:]", re.IGNORECASE)
+# Impact summary of an assessment whose checkpoint range yielded no commit message.
+NO_COMMIT_IMPACT = "Auto-assessed checkpoint"
 
 
 def compute_rule_verdict(commit_messages: list[str]) -> str:
@@ -63,7 +65,7 @@ def auto_assess_checkpoint(
         messages = get_commit_messages(repo_path, from_commit, to_commit)
         verdict = compute_rule_verdict(messages)
 
-        impact = messages[0][:120] if messages else "Auto-assessed checkpoint"
+        impact = messages[0][:120] if messages else NO_COMMIT_IMPACT
 
         return create_assessment(
             conn,

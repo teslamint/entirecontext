@@ -14,6 +14,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
+from .auto_assess import NO_COMMIT_IMPACT
 from .context import transaction
 from .futures import VALID_VERDICTS
 
@@ -26,15 +27,18 @@ def _now_iso() -> str:
 
 
 def _pool(conn: sqlite3.Connection) -> dict[str, list[sqlite3.Row]]:
+    # A row with no commit subject and no diff summary gives an adjudicator nothing to judge.
     rows = conn.execute(
         """
         SELECT a.id, a.verdict, a.impact_summary, a.diff_summary
         FROM assessments a
         WHERE a.model_name = 'rule-based'
           AND a.verdict IN ('expand', 'narrow', 'neutral')
+          AND NOT (a.impact_summary IS ? AND COALESCE(a.diff_summary, '') = '')
           AND NOT EXISTS (SELECT 1 FROM verdict_adjudications v WHERE v.assessment_id = a.id)
         ORDER BY a.created_at ASC, a.id ASC
-        """
+        """,
+        (NO_COMMIT_IMPACT,),
     ).fetchall()
     grouped: dict[str, list[sqlite3.Row]] = {verdict: [] for verdict in VALID_VERDICTS}
     for row in rows:
