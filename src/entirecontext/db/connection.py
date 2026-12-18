@@ -84,29 +84,38 @@ def get_db_snapshot(path: str | Path) -> sqlite3.Connection:
     writes then apply to the in-memory copy only.
 
     A WAL database must create its ``-shm`` file to open read-only, which fails
-    in a directory without write access (``SQLITE_READONLY_DIRECTORY``). With no
-    ``-wal`` data beside it, the main file holds every commit, so it is then read
-    with ``immutable=1``. With ``-wal`` data, that read would drop commits, so
-    the error is raised instead. Every other error, such as a hot rollback
-    journal that needs recovery, is raised as is: ``immutable=1`` would skip
-    the recovery and read uncommitted pages.
+    in a directory without write access: SQLite reports ``SQLITE_READONLY_DIRECTORY``,
+    or ``SQLITE_CANTOPEN`` when a ``-wal`` file is present. With no ``-wal`` data,
+    the main file holds every commit, so it is then read with ``immutable=1``.
+    That read takes no lock, so the main file and the ``-wal`` file are checked
+    again afterwards, and a change raises an error. With ``-wal`` data, the read
+    would drop commits, so the error is raised instead. Every other error, such
+    as a hot rollback journal that needs recovery, is raised as is:
+    ``immutable=1`` would skip the recovery and read uncommitted pages.
+
+    A file that another process holds locked raises an error after
+    ``_SNAPSHOT_BUSY_TIMEOUT`` seconds instead of waiting.
     """
     resolved = Path(path).resolve()
+    wal = Path(f"{resolved}-wal")
     snapshot = sqlite3.connect(":memory:", factory=_ECConnection)
     try:
         try:
             _backup_from(f"{resolved.as_uri()}?mode=ro", snapshot)
         except sqlite3.OperationalError as exc:
-            wal = Path(f"{resolved}-wal")
-            # With -wal data and no -shm, SQLite reports SQLITE_CANTOPEN instead.
-            if wal.is_file() and wal.stat().st_size > 0 and not os.access(resolved.parent, os.W_OK):
+            if os.access(resolved.parent, os.W_OK) or exc.sqlite_errorcode not in _READ_ONLY_DIRECTORY_ERRORS:
+                raise
+            if _wal_size(wal):
                 raise sqlite3.OperationalError(
                     f"{wal} holds commits that are not in the main file, and SQLite cannot read them "
                     "without write access to the directory; copy both files to a writable directory"
                 ) from None
-            if exc.sqlite_errorcode != sqlite3.SQLITE_READONLY_DIRECTORY:
-                raise
+            before = (_file_identity(resolved), _wal_size(wal))
             _backup_from(f"{resolved.as_uri()}?mode=ro&immutable=1", snapshot)
+            if (_file_identity(resolved), _wal_size(wal)) != before:
+                raise sqlite3.OperationalError(
+                    f"{resolved} changed while it was read without a lock; measure a copy that is not being written"
+                ) from None
     except BaseException:
         snapshot.close()
         raise
@@ -114,9 +123,28 @@ def get_db_snapshot(path: str | Path) -> sqlite3.Connection:
     return snapshot
 
 
-def _backup_from(uri: str, target: sqlite3.Connection) -> None:
-    source = sqlite3.connect(uri, uri=True)
+_SNAPSHOT_BUSY_TIMEOUT = 5.0
+_READ_ONLY_DIRECTORY_ERRORS = frozenset({sqlite3.SQLITE_READONLY_DIRECTORY, sqlite3.SQLITE_CANTOPEN})
+
+
+def _wal_size(wal: Path) -> int:
     try:
+        return wal.stat().st_size
+    except FileNotFoundError:
+        return 0
+
+
+def _file_identity(path: Path) -> tuple[int, int, int, int]:
+    st = path.stat()
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _backup_from(uri: str, target: sqlite3.Connection) -> None:
+    source = sqlite3.connect(uri, uri=True, timeout=_SNAPSHOT_BUSY_TIMEOUT)
+    try:
+        # backup() retries a busy source without a limit; a read transaction fails after the busy timeout instead.
+        source.execute("BEGIN")
+        source.execute("SELECT count(*) FROM sqlite_schema").fetchone()
         source.backup(target)
     finally:
         source.close()

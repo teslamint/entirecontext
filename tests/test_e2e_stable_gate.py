@@ -681,13 +681,18 @@ def test_verify_stable_measures_a_copy_read_only(ec_db, tmp_path, monkeypatch):
     data = json.loads(evidence.read_text(encoding="utf-8"))
     assert [s["session_id"] for s in data["qualifying_sessions"]] == [session["session_id"]]
     assert data["repo_head"] is None
+    assert data["database_file"] == str(copy.resolve())
+    # A file measurement must not read like the release gate passing or failing.
+    assert "Stable gate passed" not in result.output
+    assert "does not count for the stable gate" in result.output
     assert _sha256(copy) == before
 
 
-def _wal_copy(ec_db, directory: Path, *, keep_wal: bool) -> Path:
+def _wal_copy(ec_db, directory: Path, *, keep_wal: bool, empty_wal: bool = False) -> Path:
     """Write a WAL-mode copy of ``ec_db`` into ``directory``.
 
     With ``keep_wal`` the copy's last commit exists only in its ``-wal`` file, as in a backup of a live database.
+    With ``empty_wal`` the copy has an empty ``-wal`` file, as after a TRUNCATE checkpoint.
     """
     import shutil
     import sqlite3
@@ -708,16 +713,18 @@ def _wal_copy(ec_db, directory: Path, *, keep_wal: bool) -> Path:
         writer.close()
     if not keep_wal:
         shutil.copy(live, directory / "copy.db")
+    if empty_wal:
+        (directory / "copy.db-wal").write_bytes(b"")
     return directory / "copy.db"
 
 
-@pytest.mark.parametrize("keep_wal", [False, True])
-def test_verify_stable_reads_a_wal_copy_in_a_read_only_directory(ec_db, tmp_path, monkeypatch, keep_wal):
+@pytest.mark.parametrize(("keep_wal", "empty_wal"), [(False, False), (False, True), (True, False)])
+def test_verify_stable_reads_a_wal_copy_in_a_read_only_directory(ec_db, tmp_path, monkeypatch, keep_wal, empty_wal):
     """A WAL copy in a directory without write access is measured; a pending -wal file is never silently ignored."""
     _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
     backup = tmp_path / "backup"
     backup.mkdir()
-    copy = _wal_copy(ec_db, backup, keep_wal=keep_wal)
+    copy = _wal_copy(ec_db, backup, keep_wal=keep_wal, empty_wal=empty_wal)
     names = sorted(p.name for p in backup.iterdir())
     before = _sha256(copy)
     evidence = tmp_path / "gate.json"
@@ -738,13 +745,79 @@ def test_verify_stable_reads_a_wal_copy_in_a_read_only_directory(ec_db, tmp_path
         assert json.loads(evidence.read_text(encoding="utf-8"))["observed"]["automatic_sessions"] == 1
 
 
-def test_verify_stable_refuses_a_copy_with_a_hot_rollback_journal(ec_db, tmp_path, monkeypatch):
+def test_verify_stable_refuses_a_copy_whose_wal_appears_during_the_immutable_read(ec_db, tmp_path, monkeypatch):
+    """The immutable read takes no lock, so a -wal file published while it runs makes the command refuse."""
+    from entirecontext.db import connection
+
+    _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    copy = _wal_copy(ec_db, backup, keep_wal=False)
+    real = connection._backup_from
+
+    def publish_wal_then_read(uri, target):
+        if "immutable=1" in uri:
+            backup.chmod(0o755)
+            Path(f"{copy}-wal").write_bytes(b"\0" * 4096)
+            backup.chmod(0o555)
+        real(uri, target)
+
+    monkeypatch.setattr(connection, "_backup_from", publish_wal_then_read)
+    evidence = tmp_path / "gate.json"
+    backup.chmod(0o555)
+    try:
+        result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    finally:
+        backup.chmod(0o755)
+    assert result.exit_code == 2, result.output
+    assert "changed while it was read" in result.output
+    assert not evidence.exists()
+
+
+def test_verify_stable_refuses_a_locked_copy_instead_of_waiting(ec_db, tmp_path, monkeypatch):
+    """A copy that another process holds an exclusive lock on exits 2 after the busy timeout."""
+    import subprocess
+    import sys
+
+    from entirecontext.db import connection
+
+    copy = _copy_db(ec_db, tmp_path / "copy.db")
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sqlite3, sys, time\n"
+            "c = sqlite3.connect(sys.argv[1]); c.execute('PRAGMA journal_mode=DELETE')\n"
+            "c.execute('BEGIN EXCLUSIVE'); c.execute('CREATE TABLE scratch (x)')\n"
+            "print('locked', flush=True); time.sleep(60)\n",
+            str(copy),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "locked"
+        monkeypatch.setattr(connection, "_SNAPSHOT_BUSY_TIMEOUT", 0.2)
+        evidence = tmp_path / "gate.json"
+        result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    finally:
+        holder.kill()
+        holder.wait()
+    assert result.exit_code == 2, result.output
+    assert "locked" in result.output
+    assert not evidence.exists()
+
+
+@pytest.mark.parametrize("read_only_dir", [False, True])
+def test_verify_stable_refuses_a_copy_with_a_hot_rollback_journal(ec_db, tmp_path, monkeypatch, read_only_dir):
     """A writer that stopped mid-transaction leaves a hot -journal; the copy is refused, not measured unrecovered."""
     import subprocess
     import sys
 
     _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
-    copy = _copy_db(ec_db, tmp_path / "copy.db")
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    copy = _copy_db(ec_db, backup / "copy.db")
     # A small cache spills uncommitted pages into the main file; os._exit skips the rollback.
     writer = (
         "import os, sqlite3, sys\n"
@@ -760,7 +833,12 @@ def test_verify_stable_refuses_a_copy_with_a_hot_rollback_journal(ec_db, tmp_pat
     before = (_sha256(copy), _sha256(journal))
 
     evidence = tmp_path / "gate.json"
-    result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    if read_only_dir:
+        backup.chmod(0o555)
+    try:
+        result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    finally:
+        backup.chmod(0o755)
     assert result.exit_code == 2, result.output
     assert not evidence.exists()
     assert (_sha256(copy), _sha256(journal)) == before

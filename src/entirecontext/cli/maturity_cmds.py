@@ -71,12 +71,17 @@ def verify_stable_cmd(
     finally:
         conn.close()
 
+    # A file measurement names its source, so its evidence cannot pass as a project's gate result.
+    result["database_file"] = str(Path(db).resolve()) if db is not None else None
     try:
         write_stable_evidence(result, out)
     except FileExistsError:
         console.print(f"[red]{evidence_out} already exists; choose a new path for the evidence file.[/red]")
         raise typer.Exit(2)
-    console.print(f"Stable gate passed: {result['passed']}")
+    if db is not None:
+        console.print(f"Thresholds met: {result['passed']} (a file measurement; it does not count for the stable gate)")
+    else:
+        console.print(f"Stable gate passed: {result['passed']}")
     console.print(f"Qualifying sessions: {result['observed']['automatic_sessions']}")
     for failure in result["failures"]:
         console.print(f"- {failure}", markup=False, highlight=False)
