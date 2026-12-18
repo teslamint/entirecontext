@@ -18,7 +18,7 @@ So the ADR 0026 rule, read alone, lets a `--db` exit 0 authorize the promotion.
 
 ## Decision
 
-Only a project run counts for the stable gate. A project run is `ec maturity verify-stable` without `--db`, on the registered project. Its `stable-gate/v1` evidence has `database_file` set to `null` and `repo_head` set to the measured commit. The badge and the classifier change only after such a run exits 0.
+Only a project run counts for the stable gate. A project run is `ec maturity verify-stable` without `--db`, on the registered project. Its `stable-gate/v1` evidence has `database_file` set to `null`. The badge and the classifier change only after such a run exits 0.
 
 Rejected options:
 
