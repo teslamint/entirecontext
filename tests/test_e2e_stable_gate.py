@@ -738,6 +738,34 @@ def test_verify_stable_reads_a_wal_copy_in_a_read_only_directory(ec_db, tmp_path
         assert json.loads(evidence.read_text(encoding="utf-8"))["observed"]["automatic_sessions"] == 1
 
 
+def test_verify_stable_refuses_a_copy_with_a_hot_rollback_journal(ec_db, tmp_path, monkeypatch):
+    """A writer that stopped mid-transaction leaves a hot -journal; the copy is refused, not measured unrecovered."""
+    import subprocess
+    import sys
+
+    _complete_session(ec_db, started_at="2026-12-05T00:00:00Z")
+    copy = _copy_db(ec_db, tmp_path / "copy.db")
+    # A small cache spills uncommitted pages into the main file; os._exit skips the rollback.
+    writer = (
+        "import os, sqlite3, sys\n"
+        "c = sqlite3.connect(sys.argv[1]); c.execute('PRAGMA journal_mode=DELETE')\n"
+        "c.execute('CREATE TABLE scratch (x BLOB)'); c.commit()\n"
+        "c.execute('PRAGMA cache_size=2'); c.execute('BEGIN')\n"
+        "for _ in range(300): c.execute('INSERT INTO scratch VALUES (zeroblob(4000))')\n"
+        "os._exit(0)\n"
+    )
+    subprocess.run([sys.executable, "-c", writer, str(copy)], check=True)
+    journal = Path(f"{copy}-journal")
+    assert journal.stat().st_size > 0
+    before = (_sha256(copy), _sha256(journal))
+
+    evidence = tmp_path / "gate.json"
+    result = _verify_copy(tmp_path, copy, evidence, monkeypatch)
+    assert result.exit_code == 2, result.output
+    assert not evidence.exists()
+    assert (_sha256(copy), _sha256(journal)) == before
+
+
 def test_verify_stable_migrates_an_older_copy_in_memory_only(ec_db, tmp_path, monkeypatch):
     import sqlite3
 
