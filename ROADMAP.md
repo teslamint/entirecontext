@@ -473,7 +473,7 @@ All PR #205 carry-forwards are registered under v0.16.0 above.
 
 ## Later
 
-- [ ] **Sharpen product messaging around decision memory** — still open after the 2026-11-05 roadmap pass: the row has no checkable completion criterion. Define one before work starts.
+- [x] **Sharpen product messaging around decision memory** — the PyPI summary, `ec --help`, the package docstring and `CLAUDE.md` said "time-travel searchable agent memory" after README moved to decision memory. Done when the five lines that describe the product (README, `pyproject.toml`, `CLAUDE.md`, the package docstring, `ec --help`) use one tagline and a test fails if one drifts. Done: all five say "Git-anchored decision memory for coding agents", checked by `test_product_description_matches_readme` in `tests/test_contract_sync.py`. Writing new copy was out of scope.
 
 - [ ] **Team-scoped decisions** — still open after the 2026-11-05 roadmap pass: visibility scope needs a schema change and a public data contract, so it needs its own spec and ADR.
   - Same decision model as personal, with repo-wide or org-wide visibility

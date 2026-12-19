@@ -229,3 +229,28 @@ def test_manual_schema_mentions_skip_migration_references() -> None:
         "### Schema\n\n17 tables.\nSee `db/migrations/v022.py` and migration v15."
     )
     assert _manual_schema_mentions(text) == [(1, 14), (2, 9), (3, 14), (4, 15), (6, 16)]
+
+
+TAGLINE = "Git-anchored decision memory for coding agents"
+
+
+def _tagline_lines() -> dict[str, str]:
+    """The line in each surface that carries the product description."""
+    src = REPO_ROOT / "src" / "entirecontext"
+    files = {
+        "README.md": (README, 3),
+        "pyproject.toml": (REPO_ROOT / "pyproject.toml", 4),
+        "CLAUDE.md": (REPO_ROOT / "CLAUDE.md", 3),
+        "src/entirecontext/__init__.py": (src / "__init__.py", 1),
+        "src/entirecontext/cli/__init__.py": (src / "cli" / "__init__.py", 7),
+    }
+    return {name: path.read_text(encoding="utf-8").splitlines()[line - 1] for name, (path, line) in files.items()}
+
+
+def test_product_description_matches_readme() -> None:
+    """README, PyPI summary, CLAUDE.md, package docstring and ``ec --help`` use one tagline.
+
+    Until ROADMAP row 476 the PyPI summary and ``ec --help`` still said
+    "time-travel searchable agent memory" after README moved to decision memory."""
+    stale = [f"{name}: {line.strip()}" for name, line in _tagline_lines().items() if TAGLINE not in line]
+    assert not stale, f"These lines do not carry {TAGLINE!r}:\n  " + "\n  ".join(stale)

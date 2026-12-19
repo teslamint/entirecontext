@@ -1,7 +1,7 @@
 [project]
 name = "entirecontext"
 version = "0.20.0"
-description = "Time-travel searchable agent memory anchored to your codebase"
+description = "Git-anchored decision memory for coding agents"
 readme = "README.md"
 authors = [
     { name = "Jaehoon You", email = "teslamint@gmail.com" }

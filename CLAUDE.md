@@ -1,6 +1,6 @@
 # EntireContext
 
-Time-travel searchable agent memory anchored to git state. Python 3.12+, uv, SQLite (WAL mode), Typer CLI (`ec`).
+Git-anchored decision memory for coding agents. Python 3.12+, uv, SQLite (WAL mode), Typer CLI (`ec`).
 
 After `uv sync` that touches `mcp/` or `core/decisions.py`, restart Claude Code — the stdio MCP server does not auto-reload.
 
