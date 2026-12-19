@@ -234,17 +234,28 @@ def test_manual_schema_mentions_skip_migration_references() -> None:
 TAGLINE = "Git-anchored decision memory for coding agents"
 
 
+# Each surface marks its description line with a fixed prefix, so the check
+# survives lines added above it.
+_TAGLINE_MARKERS: dict[str, tuple[Path, str]] = {
+    "README.md": (README, r"^\*\*.+\*\*$"),
+    "pyproject.toml": (REPO_ROOT / "pyproject.toml", r"^description = "),
+    "CLAUDE.md": (REPO_ROOT / "CLAUDE.md", r"^(?!#)\S"),
+    "src/entirecontext/__init__.py": (REPO_ROOT / "src" / "entirecontext" / "__init__.py", r'^"""'),
+    "src/entirecontext/cli/__init__.py": (
+        REPO_ROOT / "src" / "entirecontext" / "cli" / "__init__.py",
+        r'typer\.Typer\(name="ec"',
+    ),
+}
+
+
 def _tagline_lines() -> dict[str, str]:
-    """The line in each surface that carries the product description."""
-    src = REPO_ROOT / "src" / "entirecontext"
-    files = {
-        "README.md": (README, 3),
-        "pyproject.toml": (REPO_ROOT / "pyproject.toml", 4),
-        "CLAUDE.md": (REPO_ROOT / "CLAUDE.md", 3),
-        "src/entirecontext/__init__.py": (src / "__init__.py", 1),
-        "src/entirecontext/cli/__init__.py": (src / "cli" / "__init__.py", 7),
-    }
-    return {name: path.read_text(encoding="utf-8").splitlines()[line - 1] for name, (path, line) in files.items()}
+    """The first line in each surface that matches its description marker."""
+    lines: dict[str, str] = {}
+    for name, (path, marker) in _TAGLINE_MARKERS.items():
+        found = [line for line in path.read_text(encoding="utf-8").splitlines() if re.search(marker, line)]
+        assert found, f"{name}: no line matches the description marker {marker!r}"
+        lines[name] = found[0]
+    return lines
 
 
 def test_product_description_matches_readme() -> None:
