@@ -49,3 +49,16 @@ python scripts/experiments/token_savings.py --json       # machine-readable outp
 The `--bytes-per-token` value defaults to `4.0`. The script warns instead of
 failing when it finds fewer than 4 ON/OFF pairs. It also warns instead of
 failing when turn-content coverage is sub-80%.
+
+## Verdict Adjudication
+
+The files in `adjudication/` prepare the independent verdicts that the stable gate counts (ADR 0026). `rubric-v1.md` gives the question, the answers, and the procedure. Follow it in this order:
+
+```bash
+ec checkpoint verdict-sample --size 30 --seed SEED
+python scripts/experiments/adjudication/build_adjudication_packets.py .entirecontext/db/local.db SAMPLE_ID packets.jsonl
+# Run the model on packets.jsonl with model-prompt-v1.md, outside the repository.
+python scripts/experiments/adjudication/build_review_set.py .entirecontext/db/local.db answers.jsonl packets.jsonl SEED review.jsonl key.json
+```
+
+Keep the packets, the answers, and the key file outside the repository. They hold assessment IDs from your database. Record the verdicts with `ec checkpoint verdict-adjudicate` only after the person's review ends.
