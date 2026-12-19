@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import typer
 
-app = typer.Typer(name="ec", help="EntireContext — searchable agent memory anchored to git")
+app = typer.Typer(name="ec", help="EntireContext — Git-anchored decision memory for coding agents")
 
 from . import archaeology_cmds  # noqa: E402
 from . import ast_cmds  # noqa: E402

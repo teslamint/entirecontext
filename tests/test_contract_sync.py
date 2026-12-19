@@ -229,3 +229,45 @@ def test_manual_schema_mentions_skip_migration_references() -> None:
         "### Schema\n\n17 tables.\nSee `db/migrations/v022.py` and migration v15."
     )
     assert _manual_schema_mentions(text) == [(1, 14), (2, 9), (3, 14), (4, 15), (6, 16)]
+
+
+TAGLINE = "Git-anchored decision memory for coding agents"
+
+
+# Each surface marks its description line with a fixed pattern, so the check
+# survives lines added above it. Group 1 is the description itself, without the
+# surface's own wrapper (bold, quotes, brand prefix, a trailing period), and is
+# compared exactly so text added before or after the tagline also fails.
+_TAGLINE_MARKERS: dict[str, tuple[Path, str]] = {
+    "README.md": (README, r"^\*\*(.+?)\.?\*\*$"),
+    "pyproject.toml": (REPO_ROOT / "pyproject.toml", r'^description = "(.+)"$'),
+    # CLAUDE.md's first paragraph continues with the stack ("Python 3.12+, ...").
+    "CLAUDE.md": (REPO_ROOT / "CLAUDE.md", r"^(?!#)([^.\s][^.]*)\. "),
+    "src/entirecontext/__init__.py": (
+        REPO_ROOT / "src" / "entirecontext" / "__init__.py",
+        r'^"""EntireContext — (.+?)\.?"""$',
+    ),
+    "src/entirecontext/cli/__init__.py": (
+        REPO_ROOT / "src" / "entirecontext" / "cli" / "__init__.py",
+        r'typer\.Typer\(name="ec", help="EntireContext — (.+)"\)$',
+    ),
+}
+
+
+def _tagline_values() -> dict[str, str]:
+    """The description in the first line of each surface that matches its marker."""
+    values: dict[str, str] = {}
+    for name, (path, marker) in _TAGLINE_MARKERS.items():
+        found = [m for line in path.read_text(encoding="utf-8").splitlines() if (m := re.search(marker, line))]
+        assert found, f"{name}: no line matches the description marker {marker!r}"
+        values[name] = found[0].group(1)
+    return values
+
+
+def test_product_description_matches_readme() -> None:
+    """README, PyPI summary, CLAUDE.md, package docstring and ``ec --help`` use one tagline.
+
+    Until ROADMAP row 476 the PyPI summary and ``ec --help`` still said
+    "time-travel searchable agent memory" after README moved to decision memory."""
+    stale = [f"{name}: {value!r}" for name, value in _tagline_values().items() if value != TAGLINE]
+    assert not stale, f"These descriptions are not exactly {TAGLINE!r}:\n  " + "\n  ".join(stale)
