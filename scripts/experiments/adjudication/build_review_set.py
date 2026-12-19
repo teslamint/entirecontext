@@ -16,6 +16,7 @@ import json
 import random
 import sqlite3
 import sys
+from pathlib import Path
 
 _ANSWERS = {"expand", "narrow", "neutral", "insufficient"}
 
@@ -36,7 +37,8 @@ def _load(path: str, what: str) -> dict[str, dict]:
 
 def main() -> None:
     db, answers_path, packets_path, seed, out_review, out_key = sys.argv[1:7]
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    # as_uri() escapes "#" and "?" in the path; a raw "file:" string would read them as URI syntax.
+    conn = sqlite3.connect(f"{Path(db).resolve().as_uri()}?mode=ro", uri=True)
     answers = _load(answers_path, "answers")
     by_id = _load(packets_path, "packets")
     if set(answers) != set(by_id):

@@ -74,6 +74,22 @@ def test_packets_hide_commit_type_hash_and_verdict(ec_db, ec_repo, tmp_path):
     assert {p["subject"] for p in packets} >= {"drop thing", "", "add cache"}
 
 
+@pytest.mark.parametrize("script", ["build_adjudication_packets.py", "build_review_set.py"])
+def test_scripts_open_a_path_with_uri_characters_read_only(tmp_path, script):
+    # A "#" in a raw "file:" URI ends the path, so SQLite would create "round" and open it read-write.
+    folder = tmp_path / "round#1"
+    folder.mkdir()
+    out = tmp_path / "out.jsonl"
+    args = [str(folder / "missing.db"), "s", str(out)]
+    if script == "build_review_set.py":
+        args = [str(folder / "missing.db"), "a.jsonl", "p.jsonl", "1", str(out), str(tmp_path / "k.json")]
+
+    _fails(str(_DIR / script), *args)
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["round#1"]
+    assert not any(folder.iterdir())
+
+
 def test_packets_refuse_an_enriched_item(ec_db, ec_repo, tmp_path):
     ids = _seed(ec_db, [("expand", f"feat: add {i}", "src/a.py | 1 +") for i in range(3)])
     sample = create_verdict_sample(ec_db, size=3, seed=1)

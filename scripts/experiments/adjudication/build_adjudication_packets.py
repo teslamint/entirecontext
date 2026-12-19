@@ -17,6 +17,7 @@ import json
 import re
 import sqlite3
 import sys
+from pathlib import Path
 
 # A conventional-commit type ("fix(x)!: "), or a word the rule reads without a colon
 # (core/auto_assess.py: ^feat[\s(:] and ^revert[\s(:]). A revert quotes the reverted subject,
@@ -47,7 +48,8 @@ def _subject(impact: str | None) -> str:
 
 def main() -> None:
     db, sample, out = sys.argv[1], sys.argv[2], sys.argv[-1]
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    # as_uri() escapes "#" and "?" in the path; a raw "file:" string would read them as URI syntax.
+    conn = sqlite3.connect(f"{Path(db).resolve().as_uri()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     if sample == "--simulate":
         from entirecontext.core.verdict_adjudication import _pool, _select
