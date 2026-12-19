@@ -6,6 +6,10 @@ Selects every item whose model answer differs from the rule-based verdict ("insu
 counts as a difference), plus the same number of agreeing items chosen at random, and
 shuffles them. OUT_REVIEW holds packets only. OUT_KEY holds the selection record for
 the orchestrator; the reviewer must not open it.
+
+Before it writes either file, the script checks that both inputs have unique IDs, the same
+ID set, and a valid answer for each item, and that each item is still a rule-based row
+(enrichment sets model_name). A truncated model reply or an enriched item stops the script.
 """
 
 import json
@@ -13,19 +17,48 @@ import random
 import sqlite3
 import sys
 
+_ANSWERS = {"expand", "narrow", "neutral", "insufficient"}
+
+
+def _load(path: str, what: str) -> dict[str, dict]:
+    items: dict[str, dict] = {}
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            item = json.loads(line)
+            aid = item.get("assessment_id")
+            if not aid or aid in items:
+                sys.exit(f"{what}: missing or duplicate assessment_id {aid!r}")
+            items[aid] = item
+    return items
+
 
 def main() -> None:
     db, answers_path, packets_path, seed, out_review, out_key = sys.argv[1:7]
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    answers = {json.loads(line)["assessment_id"]: json.loads(line) for line in open(answers_path, encoding="utf-8")}
-    packets = [json.loads(line) for line in open(packets_path, encoding="utf-8")]
-    rule = {aid: conn.execute("SELECT verdict FROM assessments WHERE id = ?", (aid,)).fetchone()[0] for aid in answers}
+    answers = _load(answers_path, "answers")
+    by_id = _load(packets_path, "packets")
+    if set(answers) != set(by_id):
+        missing, extra = sorted(set(by_id) - set(answers)), sorted(set(answers) - set(by_id))
+        sys.exit(f"answers and packets differ: no answer for {missing}, no packet for {extra}")
+    bad = sorted(aid for aid, item in answers.items() if item.get("answer") not in _ANSWERS)
+    if bad:
+        sys.exit(f"invalid answer for {bad}")
+    rule = {}
+    for aid in answers:
+        row = conn.execute(
+            "SELECT verdict FROM assessments WHERE id = ? AND model_name = 'rule-based'",
+            (aid,),
+        ).fetchone()
+        if row is None:
+            sys.exit(f"assessment {aid} is no longer a rule-based row; draw a new sample")
+        rule[aid] = row[0]
     differ = [aid for aid in answers if answers[aid]["answer"] != rule[aid]]
     agree = [aid for aid in answers if answers[aid]["answer"] == rule[aid]]
     rng = random.Random(int(seed))
     chosen = differ + rng.sample(agree, min(len(differ), len(agree)))
     rng.shuffle(chosen)
-    by_id = {p["assessment_id"]: p for p in packets}
     with open(out_review, "x", encoding="utf-8") as handle:
         for index, aid in enumerate(chosen, 1):
             packet = by_id[aid]
