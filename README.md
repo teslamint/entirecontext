@@ -80,7 +80,7 @@ ec blame src/main.py
 ec checkpoint list
 ```
 
-In an agent session, you do not need step 5. The `UserPromptSubmit` hook ranks decisions for each prompt and adds the top decisions to the agent's context. See [MCP & Agent Integration](#mcp--agent-integration).
+In an agent session, the `UserPromptSubmit` hook also ranks decisions for each prompt and adds the top decisions to the agent's context. This injection is best effort: it skips decisions below a score cutoff, and it adds nothing when ranking times out or when `decisions.injection.inject_on_user_prompt` is off. Use step 5 to check a decision directly. See [MCP & Agent Integration](#mcp--agent-integration).
 
 Run `ec <command> --help` or see `docs/spec.md` §4.1 for the full CLI surface.
 
