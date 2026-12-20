@@ -63,13 +63,24 @@ ec init
 
 # 3. Use Claude Code as usual — sessions are captured automatically
 
-# 4. Query your history
+# 4. Record a decision and link it to the file it governs
+ec decision create "Use JWT for API auth" --rationale "Stateless; no session store"
+ec decision list                              # copy the decision ID
+ec decision link <decision-id> --file src/auth.py
+
+# 5. Get the decision back from the file
+ec decision list --file src/auth.py
+ec decision search "auth"
+
+# 6. Query your history
 ec search "authentication"
 ec search "refactor" --fts
 ec session list
 ec blame src/main.py
 ec checkpoint list
 ```
+
+In an agent session, you do not need step 5. The `UserPromptSubmit` hook ranks decisions for each prompt and adds the top decisions to the agent's context. See [MCP & Agent Integration](#mcp--agent-integration).
 
 Run `ec <command> --help` or see `docs/spec.md` §4.1 for the full CLI surface.
 
