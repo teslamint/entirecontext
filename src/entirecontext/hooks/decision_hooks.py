@@ -454,43 +454,68 @@ def _find_ec_repo_root(start: str) -> str | None:
     return roots.project_root if roots else None
 
 
-def _extract_tool_files(tool_input: Any, config: dict) -> list[str]:
-    """Extract file paths from a PostToolUse tool_input payload.
+def _lookup_keys(value: str, config: dict, cwd: str, project_root: str) -> list[str]:
+    """Return the ``decision_files`` lookup keys for one edited path, or ``[]`` when any form is excluded.
 
-    Handles the single-file case (`file_path`, `path`, `notebook_path`) and
-    the MultiEdit case (`edits[].file_path`). Skips any files the capture
-    config marks as skippable.
+    An absolute path, which Claude Code always sends, adds its path relative to
+    the checkout that holds it (and, for a symlink, its target's), so it matches
+    the repo-relative paths in ``decision_files``. The raw path stays a key, so a
+    link stored with an absolute path still matches. Exclusions are checked in
+    the order turn capture uses: every form of the input (``_path_excluded``),
+    then the pairs that are looked up, then the final keys. The keys are final:
+    callers must not normalize them again.
     """
+    import os
+
     from ..core.content_filter import should_skip_file
     from ..core.decisions import _normalize_path
+    from .turn_capture import _modified_paths, _path_excluded
 
+    # A pattern can match the raw input but not its key (``./secrets/*`` against ``./secrets/x``).
+    if should_skip_file(value, config):
+        return []
+    names = [value]
+    if os.path.isabs(value):
+        # Every form: raw, resolved, target, and each one's repo-relative name, even with the target outside.
+        if _path_excluded(value, cwd, project_root, config):
+            return []
+        pairs = _modified_paths(value, cwd, project_root)
+        # Check again what is looked up: a symlink can be retargeted after _path_excluded accepted it.
+        if any(should_skip_file(p, config) for pair in pairs for p in pair):
+            return []
+        names += [rel for _, rel in pairs]
+    keys = [key for key in (_normalize_path(name) for name in names) if key]
+    # Checks the keys, not the names: normalization can make an excluded key (``a\b`` becomes ``a/b``).
+    if any(should_skip_file(key, config) for key in keys):
+        return []
+    return keys
+
+
+def _tool_input_paths(tool_input: Any) -> list[str]:
+    """Return the non-empty path strings in a PostToolUse tool_input payload."""
     if not isinstance(tool_input, dict):
         return []
 
-    collected: list[str] = []
-    seen: set[str] = set()
-
-    def _add(value: Any) -> None:
-        if not isinstance(value, str) or not value:
-            return
-        if should_skip_file(value, config):
-            return
-        normalized = _normalize_path(value)
-        if not normalized or normalized in seen:
-            return
-        seen.add(normalized)
-        collected.append(normalized)
-
-    for key in ("file_path", "path", "notebook_path"):
-        if key in tool_input:
-            _add(tool_input[key])
-
+    values = [tool_input[key] for key in ("file_path", "path", "notebook_path") if key in tool_input]
     edits = tool_input.get("edits")
     if isinstance(edits, list):
-        for edit in edits:
-            if isinstance(edit, dict):
-                _add(edit.get("file_path"))
+        values += [edit.get("file_path") for edit in edits if isinstance(edit, dict)]
 
+    return [value for value in values if isinstance(value, str) and value]
+
+
+def _extract_tool_files(paths: list[str], config: dict, cwd: str, project_root: str) -> list[str]:
+    """Return the lookup keys for ``paths`` (from ``_tool_input_paths``), deduplicated in order.
+
+    Handles the single-file case (`file_path`, `path`, `notebook_path`) and
+    the MultiEdit case (`edits[].file_path`). Each path yields the keys from
+    ``_lookup_keys``.
+    """
+    collected: list[str] = []
+    for value in paths:
+        for key in _lookup_keys(value, config, cwd, project_root):
+            if key not in collected:
+                collected.append(key)
     return collected
 
 
@@ -568,7 +593,7 @@ def on_post_tool_use_decisions(data: dict[str, Any]) -> str | None:
 
         from ..core.config import load_config
         from ..core.content_filter import should_skip_tool
-        from ..core.decisions import _normalize_path, resolve_successor_chain
+        from ..core.decisions import resolve_successor_chain
         from ..db import get_db
 
         conn = get_db(repo_path)
@@ -586,9 +611,12 @@ def on_post_tool_use_decisions(data: dict[str, Any]) -> str | None:
             if should_skip_tool(tool_name, config):
                 return None
 
-            files = _extract_tool_files(tool_input, config)
-            if not files:
+            paths = _tool_input_paths(tool_input)
+            if not paths:
                 return None
+            # Empty when every path is excluded: that edit then matches nothing below, after the per-turn
+            # gates, and clears the previous edit's context like any other edit with no linked decision.
+            files = _extract_tool_files(paths, config, cwd, repo_path)
 
             # Fast exit: no decisions at all.
             row = conn.execute("SELECT 1 FROM decisions LIMIT 1").fetchone()
@@ -633,8 +661,8 @@ def on_post_tool_use_decisions(data: dict[str, Any]) -> str | None:
             # candidates belong to the full ranker, not this 3-result hook
             # path. Ordering by proximity without scoring would let same-
             # directory siblings outrank direct hits when the limit is small.
-            normalized_files = [_normalize_path(f) for f in files if _normalize_path(f)]
-            candidate_ids = _gather_exact_file_matches(conn, normalized_files)
+            # Already normalized and exclusion-checked; normalizing again could yield a key the filter never saw.
+            candidate_ids = _gather_exact_file_matches(conn, files)
             if not candidate_ids:
                 _cleanup_post_tool_fallback(fallback_root, session_id)
                 return None
