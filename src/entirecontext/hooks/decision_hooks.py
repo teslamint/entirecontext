@@ -462,14 +462,16 @@ def _extract_tool_files(tool_input: Any, config: dict, cwd: str, project_root: s
     config marks as skippable. An absolute path, which Claude Code always
     sends, maps to its path relative to the checkout that holds it, so it
     matches the repo-relative paths in ``decision_files``; a symlink yields
-    both its own and its target's name. A match on any form of an absolute
-    path drops it, and a path outside the project yields nothing.
+    both its own and its target's name. The path is resolved once, and a
+    match on the raw input, on any resolved form, or on a lookup key drops
+    it. A path outside the project keeps its raw name, which matches no
+    repo-relative link, so the caller still clears a stale fallback file.
     """
     import os
 
     from ..core.content_filter import should_skip_file
     from ..core.decisions import _normalize_path
-    from .turn_capture import _modified_paths, _path_excluded
+    from .turn_capture import _modified_paths
 
     if not isinstance(tool_input, dict):
         return []
@@ -480,20 +482,24 @@ def _extract_tool_files(tool_input: Any, config: dict, cwd: str, project_root: s
     def _add(value: Any) -> None:
         if not isinstance(value, str) or not value:
             return
-        if os.path.isabs(value):
-            if _path_excluded(value, cwd, project_root, config):
-                return
-            names = [rel for _, rel in _modified_paths(value, cwd, project_root)]
-        elif should_skip_file(value, config):
+        if should_skip_file(value, config):
             return
-        else:
-            names = [value]
-        for name in names:
-            normalized = _normalize_path(name)
-            if not normalized or normalized in seen:
-                continue
-            seen.add(normalized)
-            collected.append(normalized)
+        names = [value]
+        if os.path.isabs(value):
+            pairs = _modified_paths(value, cwd, project_root)
+            # Check the forms that are matched, not a second resolution a symlink retarget could change.
+            if any(should_skip_file(p, config) for pair in pairs for p in pair):
+                return
+            if pairs:
+                names = [rel for _, rel in pairs]
+        keys = [key for key in (_normalize_path(name) for name in names) if key]
+        # Normalization can turn an accepted name into an excluded key (``a\b`` becomes ``a/b``).
+        if any(should_skip_file(key, config) for key in keys):
+            return
+        for key in keys:
+            if key not in seen:
+                seen.add(key)
+                collected.append(key)
 
     for key in ("file_path", "path", "notebook_path"):
         if key in tool_input:
