@@ -1343,6 +1343,33 @@ class TestOnPostToolUseDecisions:
 
         assert result is None
 
+    def test_absolute_link_to_an_excluded_file_outside_the_project_surfaces_nothing(
+        self, ec_repo, ec_db, tmp_path, monkeypatch
+    ):
+        """A link whose target lies outside every checkout still has its target checked."""
+        from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
+
+        self._enable_surface_with_exclusions(monkeypatch, ["*/secrets/*"])
+        session_id, _turn_id = self._setup_session_and_turn(ec_db)
+        outside = tmp_path / "outside" / "secrets" / "key.py"
+        outside.parent.mkdir(parents=True)
+        outside.write_text("k\n", encoding="utf-8")
+        link = ec_repo / "alias.py"
+        link.symlink_to(outside)
+        d = create_decision(ec_db, title="Outside secret")
+        link_decision_to_file(ec_db, d["id"], str(link))
+
+        result = on_post_tool_use_decisions(
+            {
+                "cwd": str(ec_repo),
+                "session_id": session_id,
+                "tool_name": "Edit",
+                "tool_input": {"file_path": str(link)},
+            }
+        )
+
+        assert result is None
+
     def test_raw_input_matching_an_exclusion_surfaces_nothing(self, ec_repo, ec_db, monkeypatch):
         """``./secrets/*`` matches the raw ``./secrets/key.txt`` but not its key ``secrets/key.txt``."""
         from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions

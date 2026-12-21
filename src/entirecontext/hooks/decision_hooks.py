@@ -479,6 +479,9 @@ def _lookup_keys(value: str, config: dict, cwd: str, project_root: str) -> list[
         # Check the forms that are matched, not a second resolution a symlink retarget could change.
         if any(should_skip_file(p, config) for pair in pairs for p in pair):
             return []
+        # A link whose target lies outside every checkout yields no pairs, but its raw name is still a key.
+        if not pairs and should_skip_file(os.path.realpath(value), config):
+            return []
         names += [rel for _, rel in pairs]
     keys = [key for key in (_normalize_path(name) for name in names) if key]
     # Checks the keys, not the names: normalization can make an excluded key (``a\b`` becomes ``a/b``).
