@@ -1370,6 +1370,34 @@ class TestOnPostToolUseDecisions:
 
         assert result is None
 
+    def test_absolute_link_retargeted_after_the_input_check_surfaces_nothing(self, ec_repo, ec_db, monkeypatch):
+        """The pairs that are looked up are checked again, so a link retargeted after the input check surfaces nothing."""
+        from entirecontext.hooks import turn_capture
+        from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
+
+        # Matches only the target's absolute path, so neither the raw link nor a lookup key catches it.
+        self._enable_surface_with_exclusions(monkeypatch, ["*/secrets/*"])
+        # Simulates a retarget between the input check and the path resolution.
+        monkeypatch.setattr(turn_capture, "_path_excluded", lambda *a, **k: False)
+        session_id, _turn_id = self._setup_session_and_turn(ec_db)
+        (ec_repo / "secrets").mkdir()
+        (ec_repo / "secrets" / "key.py").write_text("k\n", encoding="utf-8")
+        link = ec_repo / "alias.py"
+        link.symlink_to(ec_repo / "secrets" / "key.py")
+        d = create_decision(ec_db, title="Retargeted alias")
+        link_decision_to_file(ec_db, d["id"], "alias.py")
+
+        result = on_post_tool_use_decisions(
+            {
+                "cwd": str(ec_repo),
+                "session_id": session_id,
+                "tool_name": "Edit",
+                "tool_input": {"file_path": str(link)},
+            }
+        )
+
+        assert result is None
+
     def test_excluded_link_name_pointing_outside_the_project_surfaces_nothing(
         self, ec_repo, ec_db, tmp_path, monkeypatch
     ):

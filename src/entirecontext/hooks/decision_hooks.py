@@ -460,9 +460,10 @@ def _lookup_keys(value: str, config: dict, cwd: str, project_root: str) -> list[
     An absolute path, which Claude Code always sends, adds its path relative to
     the checkout that holds it (and, for a symlink, its target's), so it matches
     the repo-relative paths in ``decision_files``. The raw path stays a key, so a
-    link stored with an absolute path still matches. The path is resolved once,
-    and a match on the raw input, on any resolved form, or on any lookup key
-    drops the edit. The keys are final: callers must not normalize them again.
+    link stored with an absolute path still matches. Exclusions are checked in
+    the order turn capture uses: every form of the input (``_path_excluded``),
+    then the pairs that are looked up, then the final keys. The keys are final:
+    callers must not normalize them again.
     """
     import os
 
@@ -475,13 +476,12 @@ def _lookup_keys(value: str, config: dict, cwd: str, project_root: str) -> list[
         return []
     names = [value]
     if os.path.isabs(value):
-        pairs = _modified_paths(value, cwd, project_root)
-        # Check the forms that are matched, not a second resolution a symlink retarget could change.
-        if any(should_skip_file(p, config) for pair in pairs for p in pair):
+        # Every form: raw, resolved, target, and each one's repo-relative name, even with the target outside.
+        if _path_excluded(value, cwd, project_root, config):
             return []
-        # No pairs (outside the project, or a link to outside it), but the raw name is still a key:
-        # check every form, including the link's own repo-relative name.
-        if not pairs and _path_excluded(value, cwd, project_root, config):
+        pairs = _modified_paths(value, cwd, project_root)
+        # Check again what is looked up: a symlink can be retargeted after _path_excluded accepted it.
+        if any(should_skip_file(p, config) for pair in pairs for p in pair):
             return []
         names += [rel for _, rel in pairs]
     keys = [key for key in (_normalize_path(name) for name in names) if key]
