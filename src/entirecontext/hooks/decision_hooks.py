@@ -468,7 +468,7 @@ def _lookup_keys(value: str, config: dict, cwd: str, project_root: str) -> list[
 
     from ..core.content_filter import should_skip_file
     from ..core.decisions import _normalize_path
-    from .turn_capture import _modified_paths
+    from .turn_capture import _modified_paths, _path_excluded
 
     # A pattern can match the raw input but not its key (``./secrets/*`` against ``./secrets/x``).
     if should_skip_file(value, config):
@@ -479,8 +479,9 @@ def _lookup_keys(value: str, config: dict, cwd: str, project_root: str) -> list[
         # Check the forms that are matched, not a second resolution a symlink retarget could change.
         if any(should_skip_file(p, config) for pair in pairs for p in pair):
             return []
-        # A link whose target lies outside every checkout yields no pairs, but its raw name is still a key.
-        if not pairs and should_skip_file(os.path.realpath(value), config):
+        # No pairs (outside the project, or a link to outside it), but the raw name is still a key:
+        # check every form, including the link's own repo-relative name.
+        if not pairs and _path_excluded(value, cwd, project_root, config):
             return []
         names += [rel for _, rel in pairs]
     keys = [key for key in (_normalize_path(name) for name in names) if key]
@@ -490,13 +491,8 @@ def _lookup_keys(value: str, config: dict, cwd: str, project_root: str) -> list[
     return keys
 
 
-def _extract_tool_files(tool_input: Any, config: dict, cwd: str, project_root: str) -> list[str]:
-    """Extract lookup keys from a PostToolUse tool_input payload.
-
-    Handles the single-file case (`file_path`, `path`, `notebook_path`) and
-    the MultiEdit case (`edits[].file_path`). Each path yields the keys from
-    ``_lookup_keys``, deduplicated in order.
-    """
+def _tool_input_paths(tool_input: Any) -> list[str]:
+    """Return the non-empty path strings in a PostToolUse tool_input payload."""
     if not isinstance(tool_input, dict):
         return []
 
@@ -505,10 +501,18 @@ def _extract_tool_files(tool_input: Any, config: dict, cwd: str, project_root: s
     if isinstance(edits, list):
         values += [edit.get("file_path") for edit in edits if isinstance(edit, dict)]
 
+    return [value for value in values if isinstance(value, str) and value]
+
+
+def _extract_tool_files(paths: list[str], config: dict, cwd: str, project_root: str) -> list[str]:
+    """Return the lookup keys for ``paths`` (from ``_tool_input_paths``), deduplicated in order.
+
+    Handles the single-file case (`file_path`, `path`, `notebook_path`) and
+    the MultiEdit case (`edits[].file_path`). Each path yields the keys from
+    ``_lookup_keys``.
+    """
     collected: list[str] = []
-    for value in values:
-        if not isinstance(value, str) or not value:
-            continue
+    for value in paths:
         for key in _lookup_keys(value, config, cwd, project_root):
             if key not in collected:
                 collected.append(key)
@@ -607,9 +611,12 @@ def on_post_tool_use_decisions(data: dict[str, Any]) -> str | None:
             if should_skip_tool(tool_name, config):
                 return None
 
-            files = _extract_tool_files(tool_input, config, cwd, repo_path)
-            if not files:
+            paths = _tool_input_paths(tool_input)
+            if not paths:
                 return None
+            # Empty when every path is excluded: that edit then matches nothing below, after the per-turn
+            # gates, and clears the previous edit's context like any other edit with no linked decision.
+            files = _extract_tool_files(paths, config, cwd, repo_path)
 
             # Fast exit: no decisions at all.
             row = conn.execute("SELECT 1 FROM decisions LIMIT 1").fetchone()

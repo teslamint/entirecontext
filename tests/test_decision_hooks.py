@@ -1370,6 +1370,80 @@ class TestOnPostToolUseDecisions:
 
         assert result is None
 
+    def test_excluded_link_name_pointing_outside_the_project_surfaces_nothing(
+        self, ec_repo, ec_db, tmp_path, monkeypatch
+    ):
+        """The link's own repo-relative name is checked even when its target is outside every checkout."""
+        from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
+
+        self._enable_surface_with_exclusions(monkeypatch, ["private/*"])
+        session_id, _turn_id = self._setup_session_and_turn(ec_db)
+        outside = tmp_path / "outside" / "plain.py"
+        outside.parent.mkdir(parents=True)
+        outside.write_text("p\n", encoding="utf-8")
+        (ec_repo / "private").mkdir()
+        link = ec_repo / "private" / "alias.py"
+        link.symlink_to(outside)
+        d = create_decision(ec_db, title="Private link")
+        link_decision_to_file(ec_db, d["id"], str(link))
+
+        result = on_post_tool_use_decisions(
+            {
+                "cwd": str(ec_repo),
+                "session_id": session_id,
+                "tool_name": "Edit",
+                "tool_input": {"file_path": str(link)},
+            }
+        )
+
+        assert result is None
+
+    def test_excluded_edit_cleans_up_fallback_file(self, ec_repo, ec_db, monkeypatch):
+        """An edit whose every path is excluded clears this session's stale fallback."""
+        from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
+
+        self._enable_surface_with_exclusions(monkeypatch, ["secrets/*"])
+        session_id, _turn_id = self._setup_session_and_turn(ec_db)
+        create_decision(ec_db, title="Not linked")
+        fallback = ec_repo / ".entirecontext" / f"decisions-context-tooluse-{session_id}.md"
+        fallback.write_text("stale tool-use context", encoding="utf-8")
+        (ec_repo / "secrets").mkdir()
+        (ec_repo / "secrets" / "key.txt").write_text("k\n", encoding="utf-8")
+
+        result = on_post_tool_use_decisions(
+            {
+                "cwd": str(ec_repo),
+                "session_id": session_id,
+                "tool_name": "Edit",
+                "tool_input": {"file_path": str(ec_repo / "secrets" / "key.txt")},
+            }
+        )
+
+        assert result is None
+        assert not fallback.exists()
+
+    def test_tool_without_a_path_keeps_fallback_file(self, ec_repo, ec_db, monkeypatch):
+        """A tool call that names no file is not an edit, so the previous edit's context stays."""
+        from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
+
+        self._enable_surface_on_tool_use(monkeypatch)
+        session_id, _turn_id = self._setup_session_and_turn(ec_db)
+        create_decision(ec_db, title="Not linked")
+        fallback = ec_repo / ".entirecontext" / f"decisions-context-tooluse-{session_id}.md"
+        fallback.write_text("previous edit context", encoding="utf-8")
+
+        result = on_post_tool_use_decisions(
+            {
+                "cwd": str(ec_repo),
+                "session_id": session_id,
+                "tool_name": "Bash",
+                "tool_input": {"command": "ls"},
+            }
+        )
+
+        assert result is None
+        assert fallback.read_text(encoding="utf-8") == "previous edit context"
+
     def test_raw_input_matching_an_exclusion_surfaces_nothing(self, ec_repo, ec_db, monkeypatch):
         """``./secrets/*`` matches the raw ``./secrets/key.txt`` but not its key ``secrets/key.txt``."""
         from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
