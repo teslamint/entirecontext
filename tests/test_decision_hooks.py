@@ -1130,6 +1130,61 @@ class TestOnPostToolUseDecisions:
         assert "Exact hit" in result
         assert "Recent sibling" not in result  # sibling must not crowd out the exact match
 
+    def test_surfaces_decision_for_absolute_file_path(self, ec_repo, ec_db, monkeypatch):
+        """Claude Code sends an absolute ``file_path``; decisions store repo-relative paths."""
+        from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
+
+        self._enable_surface_on_tool_use(monkeypatch)
+        session_id, _turn_id = self._setup_session_and_turn(ec_db)
+        d = create_decision(ec_db, title="Absolute path rule")
+        link_decision_to_file(ec_db, d["id"], "src/app.py")
+        (ec_repo / "src").mkdir(exist_ok=True)
+        (ec_repo / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+        result = on_post_tool_use_decisions(
+            {
+                "cwd": str(ec_repo),
+                "session_id": session_id,
+                "tool_name": "Edit",
+                "tool_input": {"file_path": str(ec_repo / "src" / "app.py")},
+            }
+        )
+
+        assert result is not None
+        assert "Absolute path rule" in result
+        assert (ec_repo / ".entirecontext" / f"decisions-context-tooluse-{session_id}.md").exists()
+
+    def test_absolute_file_path_matching_an_exclusion_surfaces_nothing(self, ec_repo, ec_db, monkeypatch):
+        """An absolute-style pattern must drop the edit even though the decision names the relative path."""
+        from entirecontext.core.config import load_config as real_load_config
+        from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
+
+        def patched_load(repo_path=None):
+            cfg = real_load_config(repo_path)
+            cfg.setdefault("decisions", {})["surface_on_tool_use"] = True
+            cfg["decisions"]["surface_on_tool_use_turn_interval"] = 1
+            cfg.setdefault("capture", {}).setdefault("exclusions", {})["enabled"] = True
+            cfg["capture"]["exclusions"]["file_patterns"] = ["*/secrets/*"]
+            return cfg
+
+        monkeypatch.setattr("entirecontext.core.config.load_config", patched_load)
+        session_id, _turn_id = self._setup_session_and_turn(ec_db)
+        d = create_decision(ec_db, title="Secret rule")
+        link_decision_to_file(ec_db, d["id"], "secrets/key.txt")
+        (ec_repo / "secrets").mkdir(exist_ok=True)
+        (ec_repo / "secrets" / "key.txt").write_text("k\n", encoding="utf-8")
+
+        result = on_post_tool_use_decisions(
+            {
+                "cwd": str(ec_repo),
+                "session_id": session_id,
+                "tool_name": "Edit",
+                "tool_input": {"file_path": str(ec_repo / "secrets" / "key.txt")},
+            }
+        )
+
+        assert result is None
+
     def test_nested_cwd_resolves_repo_scoped_config(self, ec_repo, ec_db):
         """PR #56 Codex review P1: PostToolUse hook invoked from a nested
         subdirectory must still honor `<repo>/.entirecontext/config.toml`

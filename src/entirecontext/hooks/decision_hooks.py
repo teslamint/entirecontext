@@ -454,15 +454,22 @@ def _find_ec_repo_root(start: str) -> str | None:
     return roots.project_root if roots else None
 
 
-def _extract_tool_files(tool_input: Any, config: dict) -> list[str]:
-    """Extract file paths from a PostToolUse tool_input payload.
+def _extract_tool_files(tool_input: Any, config: dict, cwd: str, project_root: str) -> list[str]:
+    """Extract repo-relative file paths from a PostToolUse tool_input payload.
 
     Handles the single-file case (`file_path`, `path`, `notebook_path`) and
     the MultiEdit case (`edits[].file_path`). Skips any files the capture
-    config marks as skippable.
+    config marks as skippable. An absolute path, which Claude Code always
+    sends, maps to its path relative to the checkout that holds it, so it
+    matches the repo-relative paths in ``decision_files``; a symlink yields
+    both its own and its target's name. A match on any form of an absolute
+    path drops it, and a path outside the project yields nothing.
     """
+    import os
+
     from ..core.content_filter import should_skip_file
     from ..core.decisions import _normalize_path
+    from .turn_capture import _modified_paths, _path_excluded
 
     if not isinstance(tool_input, dict):
         return []
@@ -473,13 +480,20 @@ def _extract_tool_files(tool_input: Any, config: dict) -> list[str]:
     def _add(value: Any) -> None:
         if not isinstance(value, str) or not value:
             return
-        if should_skip_file(value, config):
+        if os.path.isabs(value):
+            if _path_excluded(value, cwd, project_root, config):
+                return
+            names = [rel for _, rel in _modified_paths(value, cwd, project_root)]
+        elif should_skip_file(value, config):
             return
-        normalized = _normalize_path(value)
-        if not normalized or normalized in seen:
-            return
-        seen.add(normalized)
-        collected.append(normalized)
+        else:
+            names = [value]
+        for name in names:
+            normalized = _normalize_path(name)
+            if not normalized or normalized in seen:
+                continue
+            seen.add(normalized)
+            collected.append(normalized)
 
     for key in ("file_path", "path", "notebook_path"):
         if key in tool_input:
@@ -586,7 +600,7 @@ def on_post_tool_use_decisions(data: dict[str, Any]) -> str | None:
             if should_skip_tool(tool_name, config):
                 return None
 
-            files = _extract_tool_files(tool_input, config)
+            files = _extract_tool_files(tool_input, config, cwd, repo_path)
             if not files:
                 return None
 
