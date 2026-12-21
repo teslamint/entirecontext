@@ -445,6 +445,19 @@ class TestOnPostToolUseDecisions:
 
         monkeypatch.setattr("entirecontext.core.config.load_config", patched_load)
 
+    def _enable_surface_with_exclusions(self, monkeypatch, patterns):
+        from entirecontext.core.config import load_config as real_load_config
+
+        def patched_load(repo_path=None):
+            cfg = real_load_config(repo_path)
+            cfg.setdefault("decisions", {})["surface_on_tool_use"] = True
+            cfg["decisions"]["surface_on_tool_use_turn_interval"] = 1
+            cfg.setdefault("capture", {}).setdefault("exclusions", {})["enabled"] = True
+            cfg["capture"]["exclusions"]["file_patterns"] = patterns
+            return cfg
+
+        monkeypatch.setattr("entirecontext.core.config.load_config", patched_load)
+
     def test_disabled_by_default(self, ec_repo, ec_db):
         from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
 
@@ -1156,19 +1169,10 @@ class TestOnPostToolUseDecisions:
 
     def test_absolute_file_path_matching_an_exclusion_surfaces_nothing(self, ec_repo, ec_db, monkeypatch):
         """A relative-only pattern must drop an edit sent as an absolute path."""
-        from entirecontext.core.config import load_config as real_load_config
         from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
 
-        def patched_load(repo_path=None):
-            cfg = real_load_config(repo_path)
-            cfg.setdefault("decisions", {})["surface_on_tool_use"] = True
-            cfg["decisions"]["surface_on_tool_use_turn_interval"] = 1
-            cfg.setdefault("capture", {}).setdefault("exclusions", {})["enabled"] = True
-            # Matches only the repo-relative form, not the raw absolute path.
-            cfg["capture"]["exclusions"]["file_patterns"] = ["secrets/*"]
-            return cfg
-
-        monkeypatch.setattr("entirecontext.core.config.load_config", patched_load)
+        # Matches only the repo-relative form, not the raw absolute path.
+        self._enable_surface_with_exclusions(monkeypatch, ["secrets/*"])
         session_id, _turn_id = self._setup_session_and_turn(ec_db)
         d = create_decision(ec_db, title="Secret rule")
         link_decision_to_file(ec_db, d["id"], "secrets/key.txt")
@@ -1188,19 +1192,10 @@ class TestOnPostToolUseDecisions:
 
     def test_absolute_link_to_an_excluded_file_surfaces_nothing(self, ec_repo, ec_db, monkeypatch):
         """The link's resolved target is checked, so a link pointing at an excluded file surfaces nothing."""
-        from entirecontext.core.config import load_config as real_load_config
         from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
 
-        def patched_load(repo_path=None):
-            cfg = real_load_config(repo_path)
-            cfg.setdefault("decisions", {})["surface_on_tool_use"] = True
-            cfg["decisions"]["surface_on_tool_use_turn_interval"] = 1
-            cfg.setdefault("capture", {}).setdefault("exclusions", {})["enabled"] = True
-            # Matches only the target's absolute path: not the raw link path, not a repo-relative key.
-            cfg["capture"]["exclusions"]["file_patterns"] = ["*/secrets/*"]
-            return cfg
-
-        monkeypatch.setattr("entirecontext.core.config.load_config", patched_load)
+        # Matches only the target's absolute path: not the raw link path, not a repo-relative key.
+        self._enable_surface_with_exclusions(monkeypatch, ["*/secrets/*"])
         session_id, _turn_id = self._setup_session_and_turn(ec_db)
         d = create_decision(ec_db, title="Alias rule")
         link_decision_to_file(ec_db, d["id"], "alias.py")
@@ -1329,18 +1324,9 @@ class TestOnPostToolUseDecisions:
 
     def test_lookup_key_matching_an_exclusion_surfaces_nothing(self, ec_repo, ec_db, monkeypatch):
         """A name whose normalized lookup key is excluded surfaces nothing."""
-        from entirecontext.core.config import load_config as real_load_config
         from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
 
-        def patched_load(repo_path=None):
-            cfg = real_load_config(repo_path)
-            cfg.setdefault("decisions", {})["surface_on_tool_use"] = True
-            cfg["decisions"]["surface_on_tool_use_turn_interval"] = 1
-            cfg.setdefault("capture", {}).setdefault("exclusions", {})["enabled"] = True
-            cfg["capture"]["exclusions"]["file_patterns"] = ["secrets/*"]
-            return cfg
-
-        monkeypatch.setattr("entirecontext.core.config.load_config", patched_load)
+        self._enable_surface_with_exclusions(monkeypatch, ["secrets/*"])
         session_id, _turn_id = self._setup_session_and_turn(ec_db)
         d = create_decision(ec_db, title="Backslash secret")
         link_decision_to_file(ec_db, d["id"], "secrets/key.txt")
@@ -1356,6 +1342,70 @@ class TestOnPostToolUseDecisions:
         )
 
         assert result is None
+
+    def test_raw_input_matching_an_exclusion_surfaces_nothing(self, ec_repo, ec_db, monkeypatch):
+        """``./secrets/*`` matches the raw ``./secrets/key.txt`` but not its key ``secrets/key.txt``."""
+        from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
+
+        self._enable_surface_with_exclusions(monkeypatch, ["./secrets/*"])
+        session_id, _turn_id = self._setup_session_and_turn(ec_db)
+        d = create_decision(ec_db, title="Dot-prefixed secret")
+        link_decision_to_file(ec_db, d["id"], "secrets/key.txt")
+
+        result = on_post_tool_use_decisions(
+            {
+                "cwd": str(ec_repo),
+                "session_id": session_id,
+                "tool_name": "Edit",
+                "tool_input": {"file_path": "./secrets/key.txt"},
+            }
+        )
+
+        assert result is None
+
+    def test_lookup_key_is_not_normalized_again(self, ec_repo, ec_db, monkeypatch):
+        """``.\\.\\secrets\\key.txt`` normalizes to ``./secrets/key.txt``; a second pass would hit ``secrets/key.txt``."""
+        from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
+
+        self._enable_surface_with_exclusions(monkeypatch, ["secrets/*"])
+        session_id, _turn_id = self._setup_session_and_turn(ec_db)
+        d = create_decision(ec_db, title="Double-normalized secret")
+        link_decision_to_file(ec_db, d["id"], "secrets/key.txt")
+
+        result = on_post_tool_use_decisions(
+            {
+                "cwd": str(ec_repo),
+                "session_id": session_id,
+                "tool_name": "Edit",
+                "tool_input": {"file_path": ".\\.\\secrets\\key.txt"},
+            }
+        )
+
+        assert result is None
+
+    def test_absolute_link_matches_an_absolute_edit(self, ec_repo, ec_db, monkeypatch):
+        """A decision linked by its absolute path still surfaces for the same absolute edit."""
+        from entirecontext.hooks.decision_hooks import on_post_tool_use_decisions
+
+        self._enable_surface_on_tool_use(monkeypatch)
+        session_id, _turn_id = self._setup_session_and_turn(ec_db)
+        (ec_repo / "src").mkdir(exist_ok=True)
+        target = ec_repo / "src" / "app.py"
+        target.write_text("x = 1\n", encoding="utf-8")
+        d = create_decision(ec_db, title="Absolute link rule")
+        link_decision_to_file(ec_db, d["id"], str(target))
+
+        result = on_post_tool_use_decisions(
+            {
+                "cwd": str(ec_repo),
+                "session_id": session_id,
+                "tool_name": "Edit",
+                "tool_input": {"file_path": str(target)},
+            }
+        )
+
+        assert result is not None
+        assert "Absolute link rule" in result
 
 
 class TestMaybeExtractDecisions:
