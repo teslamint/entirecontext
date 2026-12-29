@@ -82,7 +82,7 @@ ec checkpoint list
 
 In an agent session, the `UserPromptSubmit` hook also ranks decisions for each prompt and adds the top decisions to the agent's context. This injection is best effort: it skips decisions below a score cutoff, and it adds nothing when ranking times out or when `decisions.injection.inject_on_user_prompt` is off. Use step 5 to check a decision directly. See [MCP & Agent Integration](#mcp--agent-integration).
 
-A decision can also come back when the agent edits a linked file. This is off by default:
+A decision can also come back when the agent edits a linked file. This is off by default. It needs a release after 0.20.0: Claude Code sends absolute file paths, and 0.20.0 matches only repo-relative paths (see Unreleased in `CHANGELOG.md`).
 
 ```bash
 # 7. Show linked decisions when the agent edits a file (opt-in)
@@ -95,7 +95,7 @@ cat .entirecontext/decisions-context-tooluse-<session-id>.md
 
 The `PostToolUse` hook writes this file after a tool call that edits a file, such as `Edit` or `Write`. It matches only decisions linked to the exact file. It shows each decision once per session, and it writes at most once per user turn. The agent does not get this file automatically: tell it to read the file, for example with `docs/templates/entirecontext-proactive-guidance.md`.
 
-The file holds the decisions from the first matching edit of a user turn; later edits in the same turn do not change it. An edit in a later turn of a file with no linked decision deletes it, and the same decision does not come back in that session. Use step 5 to get it again. In a linked worktree, the file is in the main worktree's `.entirecontext/` directory.
+Do not treat the file as the current state. It can still hold an earlier edit's decisions, or it can be gone, and a decision it showed does not come back in that session. Use step 5 for the current answer. In a linked worktree, the file is in the main worktree's `.entirecontext/` directory.
 
 Run `ec <command> --help` or see `docs/spec.md` §4.1 for the full CLI surface.
 
