@@ -88,7 +88,8 @@ A decision can also come back when the agent edits a linked file. This is off by
 # 7. Show linked decisions when the agent edits a file (opt-in)
 ec config decisions.surface_on_tool_use true
 # Ask the agent to edit src/auth.py. After the edit, the hook writes the decision
-# to this file. Find the agent's session ID with `ec session list`:
+# to this file. `ec session list` shows the first 12 characters of the agent's
+# session ID; `ec session show <id-prefix>` prints the full ID on its "Session:" line:
 cat .entirecontext/decisions-context-tooluse-<session-id>.md
 ```
 
