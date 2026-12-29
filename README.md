@@ -95,7 +95,7 @@ cat .entirecontext/decisions-context-tooluse-<session-id>.md
 
 The `PostToolUse` hook writes this file after a tool call that edits a file, such as `Edit` or `Write`. It matches only decisions linked to the exact file. It shows each decision once per session, and it writes at most once per user turn. The agent does not get this file automatically: tell it to read the file, for example with `docs/templates/entirecontext-proactive-guidance.md`.
 
-Do not treat the file as the current state. It can still hold an earlier edit's decisions, or it can be gone, and a decision it showed does not come back in that session. Use step 5 for the current answer. In a linked worktree, the file is in the main worktree's `.entirecontext/` directory.
+Do not treat the file as the current state. It can still hold an earlier edit's decisions, or it can be gone, and a decision it showed does not come back in that session. Use step 5 for the current answer. If step 5 lists a decision as `superseded`, run `ec decision chain <decision-id>` to find the decision that replaced it; the hook file shows that successor, but `ec decision list --file` does not. In a linked worktree, the file is in the main worktree's `.entirecontext/` directory.
 
 Run `ec <command> --help` or see `docs/spec.md` §4.1 for the full CLI surface.
 
