@@ -82,6 +82,21 @@ ec checkpoint list
 
 In an agent session, the `UserPromptSubmit` hook also ranks decisions for each prompt and adds the top decisions to the agent's context. This injection is best effort: it skips decisions below a score cutoff, and it adds nothing when ranking times out or when `decisions.injection.inject_on_user_prompt` is off. Use step 5 to check a decision directly. See [MCP & Agent Integration](#mcp--agent-integration).
 
+A decision can also come back when the agent edits a linked file. This is off by default. It needs a release after 0.20.0: Claude Code sends absolute file paths, and 0.20.0 matches only repo-relative paths (see Unreleased in `CHANGELOG.md`).
+
+```bash
+# 7. Show linked decisions when the agent edits a file (opt-in)
+ec config decisions.surface_on_tool_use true
+# Ask the agent to edit src/auth.py. After the edit, the hook writes the decision
+# to this file. `ec session list` shows the first 12 characters of the agent's
+# session ID; `ec session show <id-prefix>` prints the full ID on its "Session:" line:
+cat .entirecontext/decisions-context-tooluse-<session-id>.md
+```
+
+The `PostToolUse` hook writes this file after a tool call on a file, such as `Edit` or `Write`. It starts from decisions linked to that exact file and can follow a superseded one to its replacement. The agent does not get this file automatically: tell it to read the file, for example with `docs/templates/entirecontext-proactive-guidance.md`.
+
+The file is a hint, not the current state: it can hold an earlier edit's decisions, or it can be gone. For the current answer, use step 5. If step 5 shows a decision as `superseded`, run `ec decision chain <decision-id>`. In a linked worktree, the file is in the main worktree's `.entirecontext/` directory.
+
 Run `ec <command> --help` or see `docs/spec.md` §4.1 for the full CLI surface.
 
 ### Windows Notes
